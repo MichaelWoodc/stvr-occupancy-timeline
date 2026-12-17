@@ -10,14 +10,15 @@ It is built on the original July 2026 compliance map (`MichaelWoodc/stvr_map`, c
 - **Timeline (bottom).** The slider shows each scrape's dates and opens on the earliest. Drag it, click a date, or press ▶ to step through them. Two options apply from the second scrape on:
   - *Ring listings that changed since previous scrape:* a dark red ring means the listing now advertises more guests, dark green means fewer, and blue means it is new. The fill keeps showing red (with the number over) or green.
   - *Show listings gone since previous scrape:* hollow gray circles.
-- **Company focus (right).** Type a company or host name; the box is preset to Southern Belle. It shows:
+- **Company focus (right).** Check one or more companies; Southern Belle Vacation Rentals is checked by default. Host names are grouped into one company when they share a rental agent email or phone on the Savannah permit list, a business email domain, or a business name (the host's "My work" line, or the permit rental agent for hosts whose listings mostly go through that agent). The list shows each company's listings and listings over the limit at the selected scrape, plus the other names grouped under it; the find box narrows it. For the checked companies the panel shows:
   - the company's listings, how many are over the limit and the total extra guests at the selected scrape, with the change since the previous scrape
   - a row per scrape; click a row to jump to that scrape
   - counts of the company's listings that advertised more or fewer guests, became newly over, stopped being over, appeared or disappeared since the previous scrape
 
-  Matching covers the Airbnb host name and, unless you turn it off, the host's "My work" line and the rental agent on Savannah permits. "Most listings over the limit" ranks hosts at the selected scrape; click one to focus on it.
-- **Popups.** Click a dot to see the listing's advertised guests, bedrooms, legal limit and how the limit was set; a line plot of advertised guests and the legal limit by scrape date; a table of the listing across all scrapes; and any permits quoted in the listing.
+  A listing belongs to a company through its host. Unless you turn it off, it also counts when a Savannah permit it quotes names that company as rental agent. "Most listings over the limit" ranks companies at the selected scrape; click one to check or uncheck it.
+- **Popups.** Click a dot to see the listing's advertised guests, bedrooms, legal limit and how the limit was set; a line plot of advertised guests by scrape date around a dashed horizontal line at the legal limit (the area above it is shaded); a table of the listing across all scrapes; and any permits quoted in the listing.
 - **Filters (left).** These carry over from the original map: violations only, permit found in the listing, text search, municipalities (Savannah included), minimum guests over, minimum permit count, permit type and rental type.
+- **Sharing.** Every setting (scrape, ring and gone options, filters, checked companies, map position and zoom) is kept in the page address as you change it. **Share this page** (top right) copies that address, so whoever opens it sees the same view.
 
 ## Occupancy rules used
 
@@ -25,17 +26,19 @@ These are the rules the original map applied:
 
 | Jurisdiction | Legal limit |
 |---|---|
-| City of Savannah | Total max occupancy of the Savannah STVR permits quoted in the listing; if none is found, 2 per bedroom with a minimum of 4 |
+| City of Savannah | Sum over the Savannah STVR permits quoted in the listing of each permit's max occupancy from the city permit list (2 per permit bedroom, minimum 4, when the list gives none). If no permit is found, 2 per listing bedroom with a minimum of 4 |
 | All others (Tybee Island, unincorporated county, Pooler, Thunderbolt, Port Wentworth, Garden City, Bloomingdale) | 2 per bedroom plus 2 (2 when bedrooms are unknown) |
 
 "Over the limit" means the advertised maximum guests exceed that number. It is a screening measure built from listing text, not a finding of a violation.
+
+Some Savannah listings combine several units and quote a permit for each ("combo listings"). Their limit is the total of those permits, so a 1-bedroom permit still adds its minimum of 4. For example, listing 669669543066757661 quotes SVR-00786, SVR-00787 and SVR-00788 at 6 each, for a limit of 18. Outside the city there is no permit list with occupancy, so the limit is calculated from bedrooms.
 
 ## Scrapes included
 
 | Snapshot | Source | Listings | Over the limit |
 |---|---|---|---|
 | Jul 18–24, 2026 | Original map data (`sources/2026-07_stvr_map_f7ecfbf0_locations.js`); assembled in `stvr_map` between these dates, exact scrape day not recorded | 4,038 | 650 |
-| Dec 5–9, 2026 | Listing-by-listing capture | 4,347 | 747 |
+| Dec 5–9, 2026 | Listing-by-listing capture | 4,347 | 642 |
 
 The December listing count includes 5 listings whose map point is less than 628 m outside the county line. Airbnb shows only an approximate location, so these are assigned to the nearest jurisdiction and say so in their popup. Points farther outside are dropped. Vernonburg is excluded, as in the original map.
 
@@ -51,7 +54,7 @@ To publish on GitHub Pages, push this folder to a new repository and turn on Pag
 2. Add a line to `SNAPSHOTS` with an id (`YYYY-MM`), a label, the reader and a note, in date order.
 3. Run `python build_snapshots.py`. It rewrites `data/` and the map picks up the new snapshot automatically.
 
-The December reader uses two local inputs that are not part of this repository: the per-listing folders on `U:\airbnb_listing_results`, and the normalized Savannah permit list (its agent email and phone columns are not copied into the map data). Their paths are at the top of `build_snapshots.py`. The built files in `data/` are all the map needs.
+The December reader uses two local inputs that are not part of this repository: the per-listing folders on `U:\airbnb_listing_results`, and the normalized Savannah permit list (its agent email and phone columns are used only to group hosts into companies and are not copied into the map data). Their paths are at the top of `build_snapshots.py`. The built files in `data/` are all the map needs.
 
 ## Files
 
@@ -61,5 +64,6 @@ build_snapshots.py       builds data/ from the scrapes
 data/snapshots.js        list of snapshots (generated)
 data/snapshot_*.js       one file per scrape (generated)
 data/municipalities.js   jurisdiction boundaries (generated, simplified)
+data/companies.js        company groups: id, name, other names (generated; no contact details)
 sources/                 July 2026 map data and the municipality boundary file
 ```

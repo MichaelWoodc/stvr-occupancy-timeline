@@ -25,7 +25,7 @@ window.SNAPSHOTS = [
   "label": "December 2026",
   "note": "Listing-by-listing Airbnb capture; permit numbers read from listing text and matched to city and county registries.",
   "count": 4347,
-  "over": 747,
+  "over": 642,
   "captured": {
    "from": "2026-12-05",
    "to": "2026-12-09"

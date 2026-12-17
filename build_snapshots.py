@@ -20,7 +20,7 @@ listings, not the method:
 Usage:  python build_snapshots.py
 """
 from pathlib import Path
-import csv, json, math, re
+import collections, csv, json, math, re
 from datetime import datetime
 from shapely.geometry import shape, Point
 from shapely.prepared import prep
@@ -118,12 +118,25 @@ def savannah_permit_index():
                 'addr': r.get('normalized_address_line_1') or r['Address'],
                 'unit': r.get('Unit Number') or '',
                 'occ': num(r.get('Max. occupancy')),
+                'beds': num(r.get('Bedrooms')),
                 'agent': r.get('Rental Agent Name') or '',
+                '_email': (r.get('Rental Agent Email') or '').strip().lower(),
+                '_phone': re.sub(r'\D', '', r.get('Rental Agent Phone') or '')[-10:],
                 'owner': r.get('Owner Occupied vs Non-Owner Occupied') or '',
                 'hist': r.get('Historic District') or '',
                 'area': 'Savannah',
             }
     return idx
+
+
+def permit_capacity(p):
+    """Legal guests for one Savannah permit: its listed max occupancy, otherwise the city rule
+    (2 per bedroom, minimum 4) from the permit's bedrooms. None when neither is known."""
+    if p.get('occ'):
+        return p['occ'], 'list'
+    if p.get('beds'):
+        return max(4, 2 * int(p['beds'])), 'bedrooms'
+    return None, None
 
 
 # ---------------------------------------------------------------- readers
@@ -163,6 +176,23 @@ def read_december():
         except Exception:
             pass
         permits = []
+        # Savannah permits quoted in the listing (labeled "SVR-00786" or a bare permit number), as matched
+        # against the city's license list by the capture tool. Details come from the normalized list,
+        # falling back to the bedrooms and guests recorded with the match.
+        sav_file = folder / 'savannah_licenses.json'
+        if sav_file.exists():
+            try:
+                for match in json.loads(sav_file.read_text(encoding='utf-8')).get('matches', []):
+                    if match.get('kind') not in ('labeled', 'number only'):
+                        continue    # year-based numbers are county/Tybee permits with no occupancy on file
+                    for reg in match.get('registry', []):
+                        key = (reg.get('permit') or '').upper()
+                        permits.append(sav[key] if key in sav else {
+                            'n': reg.get('permit') or '', 'addr': reg.get('address') or '', 'unit': reg.get('unit') or '',
+                            'occ': num(reg.get('guests')), 'beds': num(reg.get('bedrooms')),
+                            'agent': '', 'owner': '', 'hist': '', 'area': 'Savannah'})
+            except Exception:
+                pass
         lic = folder / 'regional_licenses.json'
         if lic.exists():
             try:
@@ -177,6 +207,11 @@ def read_december():
                                             'hist': '', 'area': reg.get('area') or ''})
             except Exception:
                 pass
+        # A permit can be found by both match files or quoted twice: count each permit once.
+        unique = {}
+        for p in permits:
+            unique.setdefault((p.get('n') or '').upper(), p)
+        permits = list(unique.values())
         details = m.get('host_details') or ''
         work = re.search(r'My work:\s*(.+)', details)
         out.append({'url': m.get('url') or '', 'host': m.get('host_name') or '', 'work': work.group(1).strip() if work else '',
@@ -215,7 +250,20 @@ def build_snapshot(sid, label, reader, note):
         if muni in EXCLUDED:
             dropped['excluded'] += 1; continue
         seen.add(rid)
-        sav_occ = sum(p['occ'] or 0 for p in r['permits'] if p.get('area') == 'Savannah') if muni == 'SAVANNAH' else 0
+        # Savannah: add up the legal capacity of every Savannah permit the listing quotes, so a "combo
+        # listing" that joins several licensed units gets their combined limit (a one-bedroom permit still
+        # counts 4). Other jurisdictions have no occupancy list, so the bedroom rule applies there.
+        sav_occ, permits = 0, []
+        for p in r['permits']:
+            p = dict(p)
+            if p.get('area') == 'Savannah':
+                cap, src = permit_capacity(p)
+                if cap:
+                    p['cap'], p['capsrc'] = cap, src
+                    if muni == 'SAVANNAH':
+                        sav_occ += cap
+            permits.append(p)
+        r['permits'] = permits
         allowed = allowed_guests(muni, r['bedrooms'], sav_occ)
         guests = r['guests']
         rec = {'id': rid, 'u': f'https://www.airbnb.com/rooms/{rid}', 'h': r['host'], 'g': guests,
@@ -228,22 +276,134 @@ def build_snapshot(sid, label, reader, note):
         if r['permits']:
             rec['p'] = [{k: v for k, v in p.items() if v not in ('', None)} for p in r['permits']]
         records.append(rec)
+        rec['_permits_private'] = r['permits']   # keeps agent email/phone for company grouping; removed before writing
     over = sum(1 for x in records if (x['o'] or 0) > 0)
     near = sum(1 for x in records if x.get('nd'))
     meta = {'near_county_kept': near, 'id': sid, 'label': label, 'note': note, 'count': len(records), 'over': over,
             'captured': {'from': span[0], 'to': span[1]} if span else None, 'dropped': dropped}
-    payload = {'meta': meta, 'listings': records}
-    (DATA / f'snapshot_{sid}.js').write_text(
-        f'window.SNAPSHOT_DATA = window.SNAPSHOT_DATA || {{}};\nwindow.SNAPSHOT_DATA[{json.dumps(sid)}] = '
-        + json.dumps(payload, separators=(',', ':'), ensure_ascii=False) + ';\n', encoding='utf-8')
     print(f'  {label}: {len(records)} listings ({near} within {NEAR_COUNTY_METERS} m outside the county), {over} over the limit; dropped {dropped}')
-    return meta
+    return meta, records
+
+
+def write_snapshot(meta, records):
+    for rec in records:
+        rec.pop('_permits_private', None)
+        for p in rec.get('p', []):
+            for k in [k for k in p if k.startswith('_')]:
+                del p[k]
+    payload = {'meta': meta, 'listings': records}
+    (DATA / f"snapshot_{meta['id']}.js").write_text(
+        f"window.SNAPSHOT_DATA = window.SNAPSHOT_DATA || {{}};\nwindow.SNAPSHOT_DATA[{json.dumps(meta['id'])}] = "
+        + json.dumps(payload, separators=(',', ':'), ensure_ascii=False) + ';\n', encoding='utf-8')
+
+
+# ---------------------------------------------------------------- companies
+FREE_MAIL = {'gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'aol.com', 'icloud.com', 'comcast.net', 'me.com',
+             'bellsouth.net', 'att.net', 'msn.com', 'live.com', 'mac.com', 'ymail.com', 'protonmail.com', 'proton.me',
+             'sbcglobal.net', 'verizon.net', 'gmx.com', 'mail.com', 'hushmail.com', 'zoho.com', 'yahoo.co.uk', 'googlemail.com'}
+SUFFIX = re.compile(r'\b(llc|l l c|inc|incorporated|co|corp|corporation|company|group|ltd|pllc|lp|llp|the)\b')
+# Names that read as a business win when naming a company (over a person's name in the same group).
+BUSINESS = re.compile(r'rental|vacation|management|mgmt|propert|\bstays?\b|\bhomes\b|realty|hospitality|cottage|getaway'
+                      r'|suites|\bgroup\b|\bllc\b|\binc\b|company|collection|hosting', re.I)
+
+
+def norm_name(name):
+    n = (name or '').lower().replace('&', ' and ')
+    n = re.sub(r'[^a-z0-9 ]+', ' ', n)
+    n = SUFFIX.sub(' ', n)
+    return re.sub(r'\s+', ' ', n).strip()
+
+
+def build_companies(all_records):
+    """Group host names, hosts' "My work" business names and permit rental agents into companies.
+
+    Linked into one company when they share: the same normalized name; a rental-agent email, phone number
+    or (non-free-mail) email domain on the Savannah license list; or when a host's permit-matched listings
+    mostly (>= 3 listings and >= 60%) go through one agent. Contact details are used only here and are
+    never written to the map data."""
+    parent = {}
+    def find(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]; x = parent[x]
+        return x
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb: parent[rb] = ra
+
+    display = collections.defaultdict(collections.Counter)   # name node -> original spellings
+    weight = collections.Counter()                            # listings per name node
+    host_agents = collections.defaultdict(collections.Counter)
+    business_like = set()
+    for rec in all_records:
+        hn = norm_name(rec['h'])
+        if hn:
+            node = 'n:' + hn; find(node); display[node][rec['h']] += 1; weight[node] += 1
+        for p in rec['_permits_private']:
+            an = norm_name(p.get('agent'))
+            if not an: continue
+            anode = 'n:' + an; find(anode); display[anode][p['agent']] += 1; weight[anode] += 1
+            business_like.add(anode)
+            if p.get('_email'):
+                union(anode, 'e:' + p['_email'])
+                dom = p['_email'].split('@')[-1]
+                if dom and dom not in FREE_MAIL: union(anode, 'd:' + dom)
+            if len(p.get('_phone') or '') == 10: union(anode, 'p:' + p['_phone'])
+            if hn: host_agents['n:' + hn][anode] += 1
+    # A host's "My work" line joins it to a business only when that business is a known agent or host name.
+    for rec in all_records:
+        hn, wn = norm_name(rec['h']), norm_name(rec.get('w'))
+        if hn and wn and wn != hn and ('n:' + wn) in parent:
+            union('n:' + hn, 'n:' + wn)
+    for host, agents in host_agents.items():
+        total = sum(agents.values())
+        agent, n = agents.most_common(1)[0]
+        if n >= 3 and n / total >= 0.6:
+            union(host, agent)
+
+    groups = collections.defaultdict(list)
+    for node in list(parent):
+        if node.startswith('n:'): groups[find(node)].append(node)
+    companies, node_company = [], {}
+    used_ids = set()
+    for root, nodes in groups.items():
+        names = collections.Counter()
+        for nd in nodes:
+            for spelling, c in display[nd].items(): names[spelling] += c
+        if not names: continue
+        # Name the company after a business-sounding name if it has one, then agent names, then the most used.
+        named = [nd for nd in nodes if display[nd]]
+        best = max(named, key=lambda nd: (bool(BUSINESS.search(display[nd].most_common(1)[0][0])),
+                                          nd in business_like, weight[nd]))
+        name = display[best].most_common(1)[0][0]
+        cid = re.sub(r'[^a-z0-9]+', '-', norm_name(name)).strip('-')[:40] or 'host'
+        base, k = cid, 2
+        while cid in used_ids: cid, k = f'{base}-{k}', k + 1
+        used_ids.add(cid)
+        companies.append({'id': cid, 'name': name, 'aka': [n for n, _ in names.most_common() if n != name][:12]})
+        for nd in nodes: node_company[nd] = cid
+    for rec in all_records:
+        hn, wn = norm_name(rec['h']), norm_name(rec.get('w'))
+        ch = node_company.get('n:' + hn) if hn else None
+        if ch: rec['c'] = ch
+        agents = sorted({node_company['n:' + norm_name(p.get('agent'))] for p in rec['_permits_private']
+                         if norm_name(p.get('agent')) and ('n:' + norm_name(p.get('agent'))) in node_company} - {ch})
+        if agents: rec['ca'] = agents
+    merged = sum(1 for c in companies if c['aka'])
+    print(f'  companies: {len(companies)} ({merged} combine more than one name)')
+    return companies
 
 
 if __name__ == '__main__':
     DATA.mkdir(exist_ok=True)
     write_municipality_layer()
-    metas = [build_snapshot(*s) for s in SNAPSHOTS]
+    built = [build_snapshot(*s) for s in SNAPSHOTS]
+    companies = build_companies([rec for _, recs in built for rec in recs])
+    (DATA / 'companies.js').write_text('window.COMPANIES = ' + json.dumps(companies, separators=(',', ':'), ensure_ascii=False) + ';\n',
+                                       encoding='utf-8')
+    for meta, recs in built:
+        write_snapshot(meta, recs)
+    metas = [meta for meta, _ in built]
     (DATA / 'snapshots.js').write_text(
         '// Generated by build_snapshots.py on ' + datetime.now().strftime('%Y-%m-%d') + '\n'
         'window.SNAPSHOTS = ' + json.dumps(metas, indent=1) + ';\n', encoding='utf-8')
