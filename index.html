@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>Chatham County STVR Occupancy Timeline</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link href="https://unpkg.com/maplibre-gl@3.6.0/dist/maplibre-gl.css" rel="stylesheet" />
+  <style>
+    :root {
+      --critical: #dc3c3d;   /* over the limit / got worse */
+      --good: #0aac23;       /* within the limit / improved */
+      --serious: #f18a59;
+      --neutral: #8a8a8a;
+      --ink: #1f1f1f;
+      --ink-2: #555;
+      --hair: #e7e7e7;
+      --bar-h: 92px;
+    }
+    * { box-sizing: border-box; }
+    body { background: #1e1e1e; color: #fff; margin: 0; font-family: Arial, sans-serif; }
+    h1 { font-size: 18px; padding: 11px 10px; text-align: center; background: #222; margin: 0; color: #fff; font-weight: bold; }
+    #map { position: absolute; top: 42px; left: 0; right: 0; bottom: var(--bar-h); }
+
+    /* ---------- side panels ---------- */
+    .panel {
+      position: absolute; z-index: 10; background: #fff; color: var(--ink); padding: 12px; border-radius: 6px;
+      box-shadow: 0 0 10px rgba(0,0,0,0.5); font-size: 14px; line-height: 1.5; overflow-y: auto;
+      max-height: calc(100vh - 42px - var(--bar-h) - 20px);
+      transition: max-height 0.25s ease;
+    }
+    .panel.collapsed { max-height: 46px; overflow: hidden; }
+    #filterPanel { top: 52px; left: 8px; width: 270px; }
+    #companyPanel { top: 52px; right: 8px; width: 340px; }
+    .panel-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;
+      border-bottom: 1px solid #ccc; padding-bottom: 4px; gap: 8px; }
+    .panel-title { font-weight: bold; }
+    .section-title { font-size: 12px; margin: 12px 0 6px; color: var(--ink-2); text-transform: uppercase; letter-spacing: 0.04em; }
+    .toggle-button { background: #eee; border: 1px solid #ccc; border-radius: 4px; padding: 6px 10px; font-size: 13px; cursor: pointer; }
+    .toggle-button:hover { background: #ddd; }
+    .filter-item { display: flex; align-items: center; cursor: pointer; font-weight: bold; margin-bottom: 7px; }
+    .filter-item input { margin-right: 8px; transform: scale(1.2); cursor: pointer; }
+    .filter-item.small { font-weight: normal; font-size: 13px; }
+    .slider-label { font-weight: bold; margin-top: 10px; margin-bottom: 4px; }
+    .text-input { width: 100%; margin: 4px 0 8px; padding: 8px; border-radius: 4px; border: 1px solid #ccc; font-size: 14px; }
+    .reset-button { margin-top: 12px; width: 100%; padding: 8px; background: #1976d2; color: #fff; border: none;
+      border-radius: 4px; font-weight: bold; cursor: pointer; }
+    .reset-button:hover { background: #0d47a1; }
+    .advanced-toggle { width: 100%; margin-top: 12px; text-align: left; font-weight: bold; }
+    .advanced-content { display: none; margin-top: 8px; padding: 0 8px 4px; border-left: 3px solid #1976d2; }
+    .advanced-content.expanded { display: block; }
+    .swatch { display: inline-block; width: 12px; height: 12px; margin-right: 8px; border-radius: 2px; flex: none; }
+    .muted { color: var(--ink-2); font-size: 12px; }
+
+    /* ---------- company focus ---------- */
+    .kpi-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 10px; }
+    .kpi { border: 1px solid var(--hair); border-radius: 6px; padding: 7px 8px; }
+    .kpi .k-label { font-size: 11px; color: var(--ink-2); text-transform: uppercase; letter-spacing: 0.03em; }
+    .kpi .k-value { font-size: 22px; font-weight: bold; line-height: 1.2; }
+    .kpi .k-delta { font-size: 12px; color: var(--ink-2); }
+    .kpi svg { display: block; margin-top: 4px; }
+    table.mini { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    table.mini th { text-align: left; color: var(--ink-2); font-weight: normal; border-bottom: 1px solid #c2c2c2; padding: 3px 4px; }
+    table.mini td { border-bottom: 1px solid var(--hair); padding: 4px; }
+    table.mini td.num, table.mini th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    table.mini tr.clickable { cursor: pointer; }
+    table.mini tr.clickable:hover td { background: #f3f6fb; }
+    table.mini tr.current td { font-weight: bold; background: #eef4ff; }
+
+    /* ---------- timeline bar ---------- */
+    #timeline {
+      position: absolute; left: 0; right: 0; bottom: 0; height: var(--bar-h); background: #222; border-top: 1px solid #333;
+      display: flex; align-items: center; gap: 14px; padding: 8px 16px; z-index: 20;
+    }
+    #playBtn { width: 42px; height: 42px; border-radius: 50%; border: 1px solid #555; background: #333; color: #fff;
+      font-size: 18px; cursor: pointer; flex: none; }
+    #playBtn:hover { background: #444; }
+    .tl-track { position: relative; flex: 1; min-width: 180px; padding: 0 10px; }
+    #tlSlider { width: 100%; margin: 0; accent-color: #1976d2; cursor: pointer; }
+    .tl-ticks { position: relative; height: 34px; margin-top: 2px; }
+    .tl-tick { position: absolute; transform: translateX(-50%); text-align: center; white-space: nowrap; cursor: pointer;
+      font-size: 12px; color: #bbb; }
+    .tl-tick b { display: block; color: #fff; font-size: 13px; }
+    .tl-tick.first { transform: none; text-align: left; }
+    .tl-tick.last { transform: translateX(-100%); text-align: right; }
+    .maplibregl-popup-content { max-height: calc((100vh - 42px - var(--bar-h)) / 2 - 24px); overflow-y: auto; }
+    .tl-tick.active b { color: #64b5f6; }
+    .tl-options { display: flex; flex-direction: column; gap: 4px; font-size: 13px; flex: none; }
+    .tl-options label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    #legend { font-size: 12px; color: #ddd; flex: none; display: flex; flex-direction: column; gap: 3px; }
+    #legend .row { display: flex; align-items: center; gap: 6px; }
+    #legend .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; border: 2px solid #fff; }
+
+    /* ---------- popups ---------- */
+    .popup-title { font-size: 14px; font-weight: bold; color: #000; margin-bottom: 4px; }
+    .popup-content { color: #000; font-size: 13px; }
+    .maplibregl-popup-close-button { width: 30px; height: 30px; font-size: 24px; line-height: 26px; }
+    .warning-text { color: #b3261e; font-weight: bold; background: #ffebee; padding: 4px 6px; border-radius: 4px; margin: 4px 0; display: inline-block; }
+    .ok-text { color: #006c10; font-weight: bold; }
+    .verified-section { margin-top: 8px; padding-top: 6px; border-top: 1px dashed #ccc; }
+    .license-list { max-height: 160px; margin-top: 6px; overflow-y: auto; border: 1px solid #ddd; border-radius: 4px; }
+    .license-card { padding: 7px; border-bottom: 1px solid #e5e5e5; }
+    .license-card:last-child { border-bottom: 0; }
+    .airbnb-link { display: block; margin-top: 10px; padding: 6px 12px; background: #ff5a5f; color: #fff !important;
+      text-decoration: none !important; border-radius: 4px; font-weight: bold; text-align: center; }
+    .history { margin-top: 8px; }
+    .mobile-popup-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75); z-index: 1000;
+      justify-content: center; align-items: center; padding: 16px; }
+    .mobile-popup-overlay.active { display: flex; }
+    .mobile-popup-card { width: 100%; max-width: 540px; max-height: 85vh; overflow: auto; background: #fff; border-radius: 14px;
+      padding: 18px; position: relative; }
+    .mobile-popup-card .close-button { position: absolute; right: 12px; top: 12px; border: none; background: #fff; width: 40px;
+      height: 40px; border-radius: 50%; font-size: 24px; cursor: pointer; color: #333; box-shadow: 0 2px 12px rgba(0,0,0,0.12); }
+    #loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 50;
+      background: rgba(20,20,20,0.85); font-size: 16px; }
+
+    @media (max-width: 900px) {
+      :root { --bar-h: 128px; }
+      #companyPanel { top: auto; bottom: calc(var(--bar-h) + 8px); right: 8px; left: 8px; width: auto; max-height: 40vh; }
+      #filterPanel { width: 240px; }
+      #timeline { flex-wrap: wrap; height: var(--bar-h); gap: 8px; }
+      .tl-track { order: 3; flex-basis: 100%; }
+      #legend { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <h1>Chatham County STVR Occupancy Timeline</h1>
+  <div id="map"></div>
+  <div id="loading">Loading scrapes…</div>
+
+  <div id="mobilePopupOverlay" class="mobile-popup-overlay" role="dialog" aria-modal="true">
+    <div class="mobile-popup-card">
+      <button class="close-button" id="mobilePopupClose" aria-label="Close">×</button>
+      <div id="mobilePopupContent"></div>
+    </div>
+  </div>
+
+  <!-- Filters (from the original July 2026 map) -->
+  <div class="panel" id="filterPanel">
+    <div class="panel-header">
+      <div class="panel-title">Filters</div>
+      <button class="toggle-button" id="toggleFiltersBtn">Hide</button>
+    </div>
+    <div class="section-title">Compliance</div>
+    <label class="filter-item"><input type="checkbox" id="complianceCheckbox"> Show violations only</label>
+    <label class="filter-item"><input type="checkbox" id="verifiedLicenseCheckbox"> Permit found in listing</label>
+
+    <div class="section-title">Search</div>
+    <input id="propertySearchInput" class="text-input" type="search" placeholder="Host, permit number, address, title">
+
+    <div class="section-title">Municipalities</div>
+    <div id="totalCount" style="font-weight:bold;margin-bottom:6px">Total: 0</div>
+    <div id="municipalityCheckboxes"></div>
+
+    <div class="slider-label">Min over-limit:</div>
+    <input type="range" id="overLimitSlider" min="0" max="6" value="0" step="1" style="width:100%;">
+    <div id="overLimitValue">0 guests over</div>
+
+    <div class="slider-label">Min permit count:</div>
+    <input type="range" id="licenseCountSlider" min="1" max="3" value="1" step="1" style="width:100%;">
+    <div id="licenseCountValue">1 or more</div>
+
+    <button class="toggle-button advanced-toggle" id="advancedFiltersBtn" type="button" aria-expanded="false">Advanced filters ▸</button>
+    <div class="advanced-content" id="advancedFiltersContent">
+      <div class="slider-label">Permit type</div>
+      <div id="licenseTypeCheckboxes"></div>
+      <div class="slider-label">Rental type</div>
+      <div id="rentalTypeCheckboxes"></div>
+    </div>
+    <button class="reset-button" id="resetZoomBtn">Reset zoom</button>
+  </div>
+
+  <!-- Company focus -->
+  <div class="panel" id="companyPanel">
+    <div class="panel-header">
+      <div class="panel-title">Company focus</div>
+      <button class="toggle-button" id="toggleCompanyBtn">Hide</button>
+    </div>
+    <input id="companyInput" class="text-input" list="companyList" placeholder="Company or host name" value="Southern Belle">
+    <datalist id="companyList"></datalist>
+    <label class="filter-item small"><input type="checkbox" id="companyOnly" checked> Show only this company on the map</label>
+    <label class="filter-item small"><input type="checkbox" id="companyAgent" checked> Also match permit rental agent and host's "My work"</label>
+    <div id="companySummary"></div>
+    <div class="section-title" id="topTitle">Most listings over the limit</div>
+    <div id="topCompanies"></div>
+  </div>
+
+  <!-- Timeline -->
+  <div id="timeline">
+    <button id="playBtn" title="Play through scrapes" aria-label="Play through scrapes">▶</button>
+    <div class="tl-track">
+      <input type="range" id="tlSlider" min="0" max="0" value="0" step="1" aria-label="Scrape date">
+      <div class="tl-ticks" id="tlTicks"></div>
+    </div>
+    <div class="tl-options">
+      <label><input type="checkbox" id="compareToggle"> Color by change since previous scrape</label>
+      <label><input type="checkbox" id="showGone"> Show listings gone since previous scrape</label>
+    </div>
+    <div id="legend"></div>
+  </div>
+
+  <script src="https://unpkg.com/maplibre-gl@3.6.0/dist/maplibre-gl.js"></script>
+  <script src="data/snapshots.js"></script>
+  <script src="data/municipalities.js"></script>
+  <script>
+  'use strict';
+  // ======================================================================
+  // Data loading: each scrape is a script that registers itself in
+  // window.SNAPSHOT_DATA, so the page also works when opened from disk.
+  // ======================================================================
+  const SNAPS = window.SNAPSHOTS || [];
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src; s.onload = resolve; s.onerror = () => reject(new Error('Could not load ' + src));
+      document.head.appendChild(s);
+    });
+  }
+
+  const COLORS = { critical: '#dc3c3d', good: '#0aac23', serious: '#f18a59', neutral: '#8a8a8a', newRing: '#1976d2' };
+  const fmt = n => (n == null || !isFinite(n)) ? 'N/A' : Number(n).toLocaleString('en-US', { maximumFractionDigits: 1 });
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const signed = n => (n > 0 ? '+' : n < 0 ? '−' : '±') + fmt(Math.abs(n));
+
+  let history = new Map();      // listing id -> {snapIndex: record}
+  let current = [];             // processed records for the selected scrape
+  let gone = [];                // records from the previous scrape missing now
+  let snapIndex = 0;
+  let map;
+
+  function prepare(rec, idx) {
+    const permits = Array.isArray(rec.p) ? rec.p : [];
+    const over = rec.o;
+    const searchText = [rec.h, rec.w, rec.ti, rec.t, rec.m, rec.id,
+      ...permits.flatMap(p => [p.n, p.addr, p.unit, p.agent])].filter(Boolean).join(' ').toLowerCase().replace(/\s+/g, ' ');
+    return {
+      ...rec, snap: idx, permits,
+      overAmount: over > 0 ? over : 0, isOverCapacity: over > 0,
+      licenseCount: permits.length, hasVerifiedLicense: permits.length > 0, searchText
+    };
+  }
+
+  function companyMatcher() {
+    const term = document.getElementById('companyInput').value.trim().toLowerCase();
+    const withAgent = document.getElementById('companyAgent').checked;
+    if (!term) return null;
+    return rec => (rec.h || '').toLowerCase().includes(term) ||
+      (withAgent && ((rec.w || '').toLowerCase().includes(term) ||
+        (rec.p || rec.permits || []).some(p => (p.agent || '').toLowerCase().includes(term))));
+  }
+
+  // Change of one listing relative to the previous scrape.
+  function changeOf(rec) {
+    if (snapIndex === 0) return 'first';
+    const prev = history.get(rec.id)?.[snapIndex - 1];
+    if (!prev) return 'new';
+    const a = prev.o ?? 0, b = rec.o ?? 0;
+    if (b > a) return 'worse';
+    if (b < a) return 'better';
+    return 'same';
+  }
+
+  // ======================================================================
+  // Map setup
+  // ======================================================================
+  const excludedMunicipalities = new Set(['VERNONBURG']);
+  const municipalityColors = {};
+  const activeMunicipalities = new Set();
+  const activeLicenseTypes = new Set();
+  const activeRentalTypes = new Set();
+  let municipalityNames = [];
+  let availableLicenseTypes = [], availableRentalTypes = [];
+
+  function getMunicipalityColor(name) {
+    if (name === 'TYBEE ISLAND') return '#ff9800';
+    if (name === 'THUNDERBOLT') return '#1976d2';
+    if (name === 'UNINCORPORATED') return '#888888';
+    if (name === 'SAVANNAH') return '#7e57c2';
+    const hash = name.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
+    return `hsl(${hash % 360}, 70%, 55%)`;
+  }
+
+  function spreadCoincident(list) {
+    // Listings that share an exact coordinate are spread on a small circle so each can be clicked.
+    const groups = new Map();
+    list.forEach(loc => {
+      const key = `${loc.lon.toFixed(6)},${loc.lat.toFixed(6)}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(loc);
+    });
+    groups.forEach(group => group.forEach((loc, i) => {
+      if (group.length === 1) { loc.dLon = loc.lon; loc.dLat = loc.lat; return; }
+      const angle = 2 * Math.PI * i / group.length, r = 8;
+      loc.dLat = loc.lat + r * Math.sin(angle) / 111320;
+      loc.dLon = loc.lon + r * Math.cos(angle) / (111320 * Math.cos(loc.lat * Math.PI / 180));
+    }));
+  }
+
+  function toGeoJSON(list, isGone) {
+    const compare = document.getElementById('compareToggle').checked;
+    return {
+      type: 'FeatureCollection',
+      features: list.map((loc, k) => {
+        const change = isGone ? 'gone' : changeOf(loc);
+        let color, label = '';
+        if (isGone) { color = COLORS.neutral; }
+        else if (compare && snapIndex > 0) {
+          const prevO = history.get(loc.id)?.[snapIndex - 1]?.o ?? 0;
+          color = change === 'worse' || (change === 'new' && loc.isOverCapacity) ? COLORS.critical
+                : change === 'better' ? COLORS.good : COLORS.neutral;
+          if (change === 'worse' || change === 'better') label = signed((loc.o ?? 0) - prevO);
+          else if (change === 'new' && loc.isOverCapacity) label = String(loc.overAmount);
+        } else {
+          color = loc.isOverCapacity ? COLORS.critical : COLORS.good;
+          label = loc.isOverCapacity ? String(loc.overAmount) : '';
+        }
+        return {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [loc.dLon ?? loc.lon, loc.dLat ?? loc.lat] },
+          properties: {
+            k, gone: !!isGone, color, label,
+            ring: (!isGone && change === 'new' && compare) ? COLORS.newRing : (municipalityColors[loc.m] || '#000'),
+            ringW: (!isGone && change === 'new' && compare) ? 4 : 2,
+            over: loc.overAmount
+          }
+        };
+      })
+    };
+  }
+
+  // ======================================================================
+  // Filters
+  // ======================================================================
+  function filterState() {
+    const showViolationsOnly = document.getElementById('complianceCheckbox').checked;
+    const minOver = Number(document.getElementById('overLimitSlider').value) || 0;
+    return {
+      effectiveMin: showViolationsOnly ? Math.max(1, minOver) : (minOver > 0 ? minOver : null),
+      verifiedOnly: document.getElementById('verifiedLicenseCheckbox').checked,
+      minLicenseCount: Number(document.getElementById('licenseCountSlider').value) || 1,
+      search: document.getElementById('propertySearchInput').value.trim().toLowerCase().replace(/\s+/g, ' '),
+      company: document.getElementById('companyOnly').checked ? companyMatcher() : null
+    };
+  }
+
+  function matchesAdvanced(loc) {
+    if (activeLicenseTypes.size !== availableLicenseTypes.length &&
+        !loc.permits.some(p => activeLicenseTypes.has(p.owner))) return false;
+    if (activeRentalTypes.size !== availableRentalTypes.length && !activeRentalTypes.has(loc.t)) return false;
+    return true;
+  }
+
+  function passes(loc, f, ignoreMunicipality) {
+    if (!ignoreMunicipality && !activeMunicipalities.has(loc.m)) return false;
+    if (f.effectiveMin !== null && (loc.o ?? 0) < f.effectiveMin) return false;
+    if (f.minLicenseCount > 1 && loc.licenseCount < f.minLicenseCount) return false;
+    if (f.verifiedOnly && !loc.hasVerifiedLicense) return false;
+    if (!matchesAdvanced(loc)) return false;
+    if (f.search && !loc.searchText.includes(f.search)) return false;
+    if (f.company && !f.company(loc)) return false;
+    return true;
+  }
+
+  let visible = [], visibleGone = [];
+  function applyFilters() {
+    const f = filterState();
+    visible = current.filter(loc => passes(loc, f));
+    const showGone = document.getElementById('showGone').checked && snapIndex > 0;
+    // Gone listings ignore the over-limit filters (they have no current value) but respect place, company and search.
+    visibleGone = showGone ? gone.filter(loc => activeMunicipalities.has(loc.m) && (!f.company || f.company(loc)) &&
+      (!f.search || loc.searchText.includes(f.search))) : [];
+    if (map && map.getSource('strv')) {
+      map.getSource('strv').setData(toGeoJSON(visible, false));
+      map.getSource('gone').setData(toGeoJSON(visibleGone, true));
+    }
+    // Municipality counts reflect every filter except the municipality boxes.
+    const base = current.filter(loc => passes(loc, f, true));
+    const counts = base.reduce((acc, loc) => (acc[loc.m] = (acc[loc.m] || 0) + 1, acc), {});
+    document.getElementById('totalCount').textContent = `Total: ${fmt(visible.length)} / ${fmt(current.length)}`;
+    document.querySelectorAll('#municipalityCheckboxes .filter-item').forEach(label => {
+      const name = label.querySelector('input').value;
+      label.querySelector('.mun-count').textContent = ` (${fmt(counts[name] || 0)})`;
+    });
+    const muniFilter = activeMunicipalities.size ? ['in', ['get', 'NAME'], ['literal', [...activeMunicipalities]]] : ['==', ['get', 'NAME'], '__NONE__'];
+    ['municipality-fill', 'municipality-outline'].forEach(id => map && map.getLayer(id) && map.setFilter(id, muniFilter));
+    renderLegend();
+  }
+
+  function buildMunicipalityCheckboxes() {
+    const box = document.getElementById('municipalityCheckboxes');
+    box.innerHTML = '';
+    municipalityNames.forEach(name => {
+      const label = document.createElement('label');
+      label.className = 'filter-item';
+      label.innerHTML = `<input type="checkbox" value="${esc(name)}" checked><span class="swatch" style="background:${municipalityColors[name]}"></span>${esc(name)}<span class="mun-count" style="margin-left:6px"></span>`;
+      label.querySelector('input').addEventListener('change', e => {
+        e.target.checked ? activeMunicipalities.add(name) : activeMunicipalities.delete(name);
+        applyFilters();
+      });
+      box.appendChild(label);
+      activeMunicipalities.add(name);
+    });
+  }
+
+  function buildAdvancedCheckboxes() {
+    const all = [...history.values()].flatMap(h => Object.values(h));
+    availableLicenseTypes = [...new Set(all.flatMap(r => (r.p || []).map(p => p.owner)).filter(Boolean))].sort();
+    availableRentalTypes = [...new Set(all.map(r => r.t).filter(Boolean))].sort();
+    const render = (id, values, active) => {
+      const box = document.getElementById(id); box.innerHTML = '';
+      active.clear();
+      values.forEach(v => {
+        active.add(v);
+        const label = document.createElement('label');
+        label.className = 'filter-item small';
+        label.innerHTML = `<input type="checkbox" checked>${esc(v)}`;
+        label.querySelector('input').addEventListener('change', e => { e.target.checked ? active.add(v) : active.delete(v); applyFilters(); updateCompanyPanel(); });
+        box.appendChild(label);
+      });
+    };
+    render('licenseTypeCheckboxes', availableLicenseTypes, activeLicenseTypes);
+    render('rentalTypeCheckboxes', availableRentalTypes, activeRentalTypes);
+  }
+
+  // ======================================================================
+  // Company focus panel
+  // ======================================================================
+  function statsFor(list) {
+    const over = list.filter(r => (r.o ?? 0) > 0);
+    return { listings: list.length, over: over.length, extra: over.reduce((s, r) => s + r.o, 0) };
+  }
+
+  function sparkline(values, idx) {
+    // Single series over the scrapes; the selected scrape is marked. No legend needed: the tile names it.
+    if (values.length < 3) return '';
+    const w = 90, h = 22, max = Math.max(...values, 1), min = Math.min(...values, 0);
+    const x = i => 3 + i * (w - 6) / (values.length - 1);
+    const y = v => h - 3 - (v - min) / ((max - min) || 1) * (h - 6);
+    const pts = values.map((v, i) => `${x(i)},${y(v)}`).join(' ');
+    return `<svg width="${w}" height="${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="#1976d2" stroke-width="2" stroke-linejoin="round"/>` +
+      `<circle cx="${x(idx)}" cy="${y(values[idx])}" r="4" fill="#1976d2" stroke="#fff" stroke-width="2"/></svg>`;
+  }
+
+  function updateCompanyPanel() {
+    const match = companyMatcher();
+    const term = document.getElementById('companyInput').value.trim();
+    const summary = document.getElementById('companySummary');
+    const place = r => activeMunicipalities.has(r.m) && matchesAdvanced(prepare(r, 0));
+    if (!match) {
+      summary.innerHTML = '<p class="muted">Type a company or host name to see its listings and violations at each scrape.</p>';
+    } else {
+      const perSnap = SNAPS.map((s, i) => statsFor([...history.values()].map(h => h[i]).filter(r => r && match(r) && place(r))));
+      const cur = perSnap[snapIndex], prev = snapIndex > 0 ? perSnap[snapIndex - 1] : null;
+      const tile = (label, key) => {
+        const delta = prev ? `<div class="k-delta">${signed(cur[key] - prev[key])} since ${esc(SNAPS[snapIndex - 1].label)}</div>` : '<div class="k-delta">first scrape</div>';
+        return `<div class="kpi"><div class="k-label">${label}</div><div class="k-value">${fmt(cur[key])}</div>${delta}${sparkline(perSnap.map(p => p[key]), snapIndex)}</div>`;
+      };
+      const rows = perSnap.map((p, i) => `<tr class="clickable ${i === snapIndex ? 'current' : ''}" data-i="${i}">
+          <td>${esc(SNAPS[i].label)}</td><td class="num">${fmt(p.listings)}</td><td class="num">${fmt(p.over)}</td>
+          <td class="num">${p.listings ? fmt(100 * p.over / p.listings) + '%' : '–'}</td><td class="num">${fmt(p.extra)}</td></tr>`).join('');
+      // Listings of this company whose over-limit changed since the previous scrape.
+      let changes = '';
+      if (snapIndex > 0) {
+        const ids = [...history.entries()].filter(([, h]) => (h[snapIndex] && match(h[snapIndex]) && place(h[snapIndex])) || (h[snapIndex - 1] && match(h[snapIndex - 1]) && place(h[snapIndex - 1])));
+        const c = { newOver: 0, worse: 0, better: 0, fixed: 0, gone: 0, added: 0 };
+        ids.forEach(([, h]) => {
+          const a = h[snapIndex - 1], b = h[snapIndex];
+          if (!a) { c.added++; if ((b.o ?? 0) > 0) c.newOver++; return; }
+          if (!b) { c.gone++; return; }
+          const ao = a.o ?? 0, bo = b.o ?? 0;
+          if (bo > ao) { c.worse++; if (ao <= 0 && bo > 0) c.newOver++; }
+          else if (bo < ao) { c.better++; if (ao > 0 && bo <= 0) c.fixed++; }
+        });
+        changes = `<div class="section-title">Since ${esc(SNAPS[snapIndex - 1].label)}</div>
+          <table class="mini"><tbody>
+          <tr><td>Advertised more guests</td><td class="num">${fmt(c.worse)}</td></tr>
+          <tr><td>Advertised fewer guests</td><td class="num">${fmt(c.better)}</td></tr>
+          <tr><td>Newly over the limit (incl. new listings)</td><td class="num">${fmt(c.newOver)}</td></tr>
+          <tr><td>No longer over the limit</td><td class="num">${fmt(c.fixed)}</td></tr>
+          <tr><td>New listings</td><td class="num">${fmt(c.added)}</td></tr>
+          <tr><td>Listings gone</td><td class="num">${fmt(c.gone)}</td></tr>
+          </tbody></table>`;
+      }
+      summary.innerHTML = `
+        <div class="muted">Matching “${esc(term)}” at ${esc(SNAPS[snapIndex].label)}, checked municipalities</div>
+        <div class="kpi-row">${tile('Listings', 'listings')}${tile('Over limit', 'over')}${tile('Extra guests', 'extra')}</div>
+        <table class="mini"><thead><tr><th>Scrape</th><th class="num">Listings</th><th class="num">Over</th><th class="num">% over</th><th class="num">Extra guests</th></tr></thead>
+        <tbody>${rows}</tbody></table>${changes}`;
+      summary.querySelectorAll('tr.clickable').forEach(tr => tr.addEventListener('click', () => setSnapshot(Number(tr.dataset.i))));
+    }
+    // Top hosts by listings over the limit in the selected scrape (checked municipalities).
+    const byHost = new Map();
+    current.filter(r => activeMunicipalities.has(r.m)).forEach(r => {
+      const key = r.h || '(no host name)';
+      const s = byHost.get(key) || { listings: 0, over: 0, extra: 0 };
+      s.listings++; if (r.isOverCapacity) { s.over++; s.extra += r.overAmount; }
+      byHost.set(key, s);
+    });
+    const top = [...byHost.entries()].filter(([, s]) => s.over > 0).sort((a, b) => b[1].over - a[1].over || b[1].extra - a[1].extra).slice(0, 12);
+    document.getElementById('topTitle').textContent = `Most listings over the limit, ${SNAPS[snapIndex].label}`;
+    document.getElementById('topCompanies').innerHTML = `<table class="mini"><thead><tr><th>Host</th><th class="num">Listings</th><th class="num">Over</th><th class="num">Extra guests</th></tr></thead><tbody>` +
+      top.map(([h, s]) => `<tr class="clickable" data-h="${esc(h)}"><td>${esc(h)}</td><td class="num">${fmt(s.listings)}</td><td class="num">${fmt(s.over)}</td><td class="num">${fmt(s.extra)}</td></tr>`).join('') +
+      `</tbody></table><div class="muted" style="margin-top:4px">Click a host to focus on it.</div>`;
+    document.querySelectorAll('#topCompanies tr.clickable').forEach(tr => tr.addEventListener('click', () => {
+      document.getElementById('companyInput').value = tr.dataset.h;
+      onCompanyChange();
+    }));
+  }
+
+  function fillCompanyList() {
+    const counts = new Map();
+    for (const h of history.values()) for (const r of Object.values(h)) {
+      [r.h, r.w, ...(r.p || []).map(p => p.agent)].filter(Boolean).forEach(n => counts.set(n, (counts.get(n) || 0) + 1));
+    }
+    document.getElementById('companyList').innerHTML = [...counts.entries()].filter(([, c]) => c >= 5)
+      .sort((a, b) => b[1] - a[1]).slice(0, 300).map(([n]) => `<option value="${esc(n)}">`).join('');
+  }
+
+  function onCompanyChange() { applyFilters(); updateCompanyPanel(); }
+
+  // ======================================================================
+  // Timeline
+  // ======================================================================
+  function buildTimeline() {
+    const slider = document.getElementById('tlSlider');
+    slider.max = Math.max(0, SNAPS.length - 1);
+    const ticks = document.getElementById('tlTicks');
+    ticks.innerHTML = SNAPS.map((s, i) => {
+      const pct = SNAPS.length > 1 ? (i / (SNAPS.length - 1)) * 100 : 50;
+      const edge = SNAPS.length > 1 ? (i === 0 ? ' first' : i === SNAPS.length - 1 ? ' last' : '') : '';
+      return `<div class="tl-tick${edge}" data-i="${i}" style="left:${pct}%"><b>${esc(s.label)}</b>${fmt(s.count)} listings · ${fmt(s.over)} over</div>`;
+    }).join('');
+    ticks.querySelectorAll('.tl-tick').forEach(t => t.addEventListener('click', () => setSnapshot(Number(t.dataset.i))));
+    slider.addEventListener('input', () => setSnapshot(Number(slider.value)));
+    let timer = null;
+    document.getElementById('playBtn').addEventListener('click', e => {
+      if (timer) { clearInterval(timer); timer = null; e.target.textContent = '▶'; return; }
+      e.target.textContent = '❚❚';
+      if (snapIndex === SNAPS.length - 1) setSnapshot(0);
+      timer = setInterval(() => {
+        if (snapIndex >= SNAPS.length - 1) { clearInterval(timer); timer = null; e.target.textContent = '▶'; return; }
+        setSnapshot(snapIndex + 1);
+      }, 1800);
+    });
+  }
+
+  function setSnapshot(i) {
+    snapIndex = Math.max(0, Math.min(SNAPS.length - 1, i));
+    document.getElementById('tlSlider').value = snapIndex;
+    document.querySelectorAll('.tl-tick').forEach(t => t.classList.toggle('active', Number(t.dataset.i) === snapIndex));
+    current = [...history.values()].map(h => h[snapIndex]).filter(Boolean).map(r => prepare(r, snapIndex));
+    gone = snapIndex > 0 ? [...history.values()].filter(h => h[snapIndex - 1] && !h[snapIndex]).map(h => prepare(h[snapIndex - 1], snapIndex - 1)) : [];
+    spreadCoincident(current); spreadCoincident(gone);
+    const disabled = snapIndex === 0;
+    ['compareToggle', 'showGone'].forEach(id => { document.getElementById(id).disabled = disabled; });
+    applyFilters();
+    updateCompanyPanel();
+  }
+
+  function renderLegend() {
+    const compare = document.getElementById('compareToggle').checked && snapIndex > 0;
+    const row = (bg, ring, text) => `<div class="row"><span class="dot" style="background:${bg};border-color:${ring}"></span>${text}</div>`;
+    let html = compare
+      ? row(COLORS.critical, '#fff', 'More guests than before (label: change) or new and over') +
+        row(COLORS.good, '#fff', 'Fewer guests than before (label: change)') +
+        row(COLORS.neutral, '#fff', 'No change') + row('#fff', COLORS.newRing, 'Blue ring: new since previous scrape')
+      : row(COLORS.critical, '#fff', 'Over the limit (label: guests over)') + row(COLORS.good, '#fff', 'Within the limit');
+    if (document.getElementById('showGone').checked && snapIndex > 0) html += row('transparent', COLORS.neutral, 'Hollow: gone since previous scrape');
+    document.getElementById('legend').innerHTML = html;
+  }
+
+  // ======================================================================
+  // Popups
+  // ======================================================================
+  function popupHtml(loc, isGone) {
+    const over = loc.o ?? 0;
+    const status = isGone
+      ? `<div class="muted">Not found in ${esc(SNAPS[snapIndex].label)}; shown from ${esc(SNAPS[snapIndex - 1].label)}.</div>`
+      : (over > 0 ? `<div class="warning-text">⚠️ Over the limit by ${fmt(over)} guest${over === 1 ? '' : 's'}</div>` : `<div class="ok-text">✓ Within the limit</div>`);
+    const permits = loc.permits.length ? `
+      <div class="verified-section"><strong>Permits found in listing (${loc.permits.length}):</strong>
+        <div class="license-list">${loc.permits.map((p, i) => `
+          <div class="license-card"><strong>${esc(p.n || 'N/A')}</strong>${p.area ? ` (${esc(p.area)})` : ''}<br/>
+            ${p.addr ? `<strong>Address:</strong> ${esc(p.addr)}${p.unit ? ' Unit ' + esc(p.unit) : ''}<br/>` : ''}
+            ${p.occ ? `<strong>Permit max occupancy:</strong> ${fmt(p.occ)}<br/>` : ''}
+            ${p.owner ? `<strong>Type:</strong> ${esc(p.owner)}<br/>` : ''}
+            ${p.hist ? `<strong>Historic district:</strong> ${esc(p.hist)}<br/>` : ''}
+            ${p.agent ? `<strong>Rental agent:</strong> ${esc(p.agent)}` : ''}</div>`).join('')}
+        </div></div>` : '';
+    const h = history.get(loc.id) || {};
+    const histRows = SNAPS.map((s, i) => {
+      const r = h[i];
+      return `<tr class="${i === snapIndex ? 'current' : ''}"><td>${esc(s.label)}</td>` +
+        (r ? `<td class="num">${fmt(r.g)}</td><td class="num">${fmt(r.a)}</td><td class="num">${(r.o ?? 0) > 0 ? '+' + fmt(r.o) : '–'}</td><td>${esc(r.h)}</td>`
+           : `<td colspan="4" class="muted">not listed</td>`) + '</tr>';
+    }).join('');
+    const limitNote = loc.m === 'SAVANNAH'
+      ? (loc.po ? 'Savannah: sum of permit max occupancy' : 'Savannah: 2 per bedroom, minimum 4 (no permit occupancy found)')
+      : '2 per bedroom plus 2';
+    return `<div class="popup-content">
+      <div class="popup-title">${esc(loc.t || 'Listing')}</div>
+      ${loc.ti ? `<div style="margin-bottom:4px">${esc(loc.ti)}</div>` : ''}
+      <strong>Host:</strong> ${esc(loc.h || 'N/A')}<br/>
+      ${loc.w ? `<strong>Host's work:</strong> ${esc(loc.w)}<br/>` : ''}
+      <strong>Municipality:</strong> ${esc(loc.m)}<hr/>
+      <strong>Advertised guests:</strong> ${fmt(loc.g)}<br/>
+      <strong>Bedrooms:</strong> ${fmt(loc.b)}<br/>
+      <strong>Legal limit:</strong> ${fmt(loc.a)} <span class="muted">(${limitNote})</span><br/>
+      ${status}
+      ${loc.nd ? `<div class="muted">Map point is ${fmt(loc.nd)} m outside Chatham County; assigned to the nearest jurisdiction.</div>` : ''}
+      ${occupancyChart(loc)}
+      <div class="history"><strong>Across scrapes:</strong>
+        <table class="mini"><thead><tr><th>Scrape</th><th class="num">Guests</th><th class="num">Limit</th><th class="num">Over</th><th>Host</th></tr></thead><tbody>${histRows}</tbody></table>
+      </div>
+      ${permits}
+      <a class="airbnb-link" href="${esc(loc.u)}" target="_blank" rel="noopener">View listing</a>
+    </div>`;
+  }
+
+  // Line plot of advertised guests (and the legal limit) across scrapes, shown only when the
+  // listing's advertised guests changed. Advertised = slot-1 blue, solid; limit = slot-2 orange,
+  // dashed. The legend plus a direct label on the last point name the series; every point has a
+  // hover tooltip, and the history table below is the table view.
+  const CHART = { guests: '#257de0', limit: '#f47230', grid: '#e7e7e7', axis: '#c2c2c2', ink: '#555' };
+  function occupancyChart(loc) {
+    const h = history.get(loc.id) || {};
+    const pts = SNAPS.map((s, i) => ({ i, label: s.label, r: h[i] })).filter(p => p.r && p.r.g != null);
+    if (pts.length < 2 || new Set(pts.map(p => p.r.g)).size < 2) return '';
+    const W = 320, H = 150, L = 30, R = 96, T = 12, B = 30;
+    const maxY = Math.max(...pts.map(p => Math.max(p.r.g, p.r.a || 0))) + 2;
+    const step = maxY > 20 ? 5 : 2;
+    const x = i => L + (SNAPS.length > 1 ? i / (SNAPS.length - 1) : 0.5) * (W - L - R);
+    const y = v => T + (1 - v / maxY) * (H - T - B);
+    let grid = '';
+    for (let v = 0; v <= maxY; v += step) {
+      grid += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${v === 0 ? CHART.axis : CHART.grid}" stroke-width="1"/>` +
+        `<text x="${L - 5}" y="${y(v) + 4}" text-anchor="end" font-size="10" fill="${CHART.ink}">${v}</text>`;
+    }
+    const xl = pts.map(p => `<text x="${x(p.i)}" y="${H - B + 15}" text-anchor="middle" font-size="10" fill="${CHART.ink}">${esc(p.label.replace(/^(\w{3})\w*/, '$1'))}</text>`).join('');
+    const line = (key, color, dash) => {
+      const d = pts.filter(p => p.r[key] != null).map(p => `${x(p.i)},${y(p.r[key])}`).join(' ');
+      return `<polyline points="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" ${dash ? 'stroke-dasharray="5 4"' : ''}/>`;
+    };
+    const dots = (key, color, name) => pts.filter(p => p.r[key] != null).map(p =>
+      `<g><circle cx="${x(p.i)}" cy="${y(p.r[key])}" r="10" fill="transparent"/>` +
+      `<circle cx="${x(p.i)}" cy="${y(p.r[key])}" r="4.5" fill="${color}" stroke="#fff" stroke-width="2"/>` +
+      `<title>${esc(p.label)}: ${name} ${fmt(p.r[key])}</title></g>`).join('');
+    const last = pts[pts.length - 1];
+    // Direct labels at the right end; nudge apart if the two values sit close together.
+    let yg = y(last.r.g), ya = y(last.r.a);
+    if (Math.abs(yg - ya) < 12) { if (yg <= ya) { yg -= 6; ya += 6; } else { yg += 6; ya -= 6; } }
+    const labels = `<text x="${x(last.i) + 8}" y="${yg + 4}" font-size="11" fill="#1f1f1f">${fmt(last.r.g)} advertised</text>` +
+      (last.r.a != null ? `<text x="${x(last.i) + 8}" y="${ya + 4}" font-size="11" fill="#1f1f1f">${fmt(last.r.a)} limit</text>` : '');
+    const legend = `<div style="display:flex;gap:12px;font-size:11px;color:#1f1f1f;margin:2px 0 0">
+        <span><svg width="18" height="8"><line x1="0" x2="18" y1="4" y2="4" stroke="${CHART.guests}" stroke-width="2"/></svg> Advertised guests</span>
+        <span><svg width="18" height="8"><line x1="0" x2="18" y1="4" y2="4" stroke="${CHART.limit}" stroke-width="2" stroke-dasharray="5 4"/></svg> Legal limit</span></div>`;
+    return `<div class="history"><strong>Advertised guests changed:</strong>${legend}
+      <svg width="${W}" height="${H}" role="img" aria-label="Advertised guests across scrapes: ${pts.map(p => `${esc(p.label)} ${fmt(p.r.g)}`).join(', ')}">
+        ${grid}${xl}${line('a', CHART.limit, true)}${line('g', CHART.guests, false)}${dots('a', CHART.limit, 'legal limit')}${dots('g', CHART.guests, 'advertised guests')}${labels}
+      </svg></div>`;
+  }
+
+  function showPopup(html, lngLat) {
+    if (window.innerWidth <= 768) {
+      document.getElementById('mobilePopupContent').innerHTML = html;
+      document.getElementById('mobilePopupOverlay').classList.add('active');
+    } else {
+      new maplibregl.Popup({ closeButton: true, closeOnClick: true, maxWidth: '360px' }).setLngLat(lngLat).setHTML(html).addTo(map);
+    }
+  }
+
+  // ======================================================================
+  // Start
+  // ======================================================================
+  async function start() {
+    await Promise.all(SNAPS.map(s => loadScript(`data/snapshot_${s.id}.js`)));
+    SNAPS.forEach((s, i) => {
+      for (const rec of window.SNAPSHOT_DATA[s.id].listings) {
+        if (!history.has(rec.id)) history.set(rec.id, {});
+        history.get(rec.id)[i] = rec;
+      }
+    });
+    const muniData = window.MUNICIPALITIES;
+    muniData.features.forEach(f => {
+      const name = f.properties.NAME;
+      if (excludedMunicipalities.has(name)) return;
+      municipalityColors[name] = getMunicipalityColor(name);
+      f.properties._color = municipalityColors[name];
+      municipalityNames.push(name);
+    });
+    municipalityNames.sort();
+    buildMunicipalityCheckboxes();
+    buildAdvancedCheckboxes();
+    fillCompanyList();
+    buildTimeline();
+
+    map = new maplibregl.Map({
+      container: 'map',
+      style: {
+        version: 8,
+        glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
+        sources: { osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256,
+          attribution: '© OpenStreetMap contributors' } },
+        layers: [{ id: 'osm', type: 'raster', source: 'osm' }]
+      },
+      center: [-81.0912, 32.0809],   // City of Savannah
+      zoom: 12
+    });
+    map.addControl(new maplibregl.NavigationControl(), 'bottom-right');
+
+    map.on('load', () => {
+      map.addSource('municipalities', { type: 'geojson', data: muniData });
+      map.addLayer({ id: 'municipality-fill', type: 'fill', source: 'municipalities',
+        paint: { 'fill-color': ['get', '_color'], 'fill-opacity': 0.30 } });
+      map.addLayer({ id: 'municipality-outline', type: 'line', source: 'municipalities',
+        paint: { 'line-color': ['get', '_color'], 'line-width': 3, 'line-opacity': 0.9 } });
+
+      map.addSource('gone', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'gone-circles', type: 'circle', source: 'gone',
+        paint: { 'circle-radius': 9, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-width': 3, 'circle-stroke-color': COLORS.neutral } });
+
+      map.addSource('strv', { type: 'geojson', data: { type: 'FeatureCollection', features: [] },
+        cluster: true, clusterRadius: 40, clusterMaxZoom: 14,
+        clusterProperties: { overCount: ['+', ['case', ['>', ['get', 'over'], 0], 1, 0]] } });
+      map.addLayer({ id: 'clusters', type: 'circle', source: 'strv', filter: ['has', 'point_count'],
+        paint: { 'circle-color': '#444', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2,
+          'circle-radius': ['step', ['get', 'point_count'], 18, 10, 22, 25, 28] } });
+      map.addLayer({ id: 'cluster-count', type: 'symbol', source: 'strv', filter: ['has', 'point_count'],
+        layout: { 'text-field': ['concat', ['to-string', ['get', 'point_count']], '\n', ['to-string', ['get', 'overCount']], ' over'],
+          'text-size': 11, 'text-font': ['Noto Sans Regular'] },
+        paint: { 'text-color': '#fff' } });
+      map.addLayer({ id: 'strv-circles', type: 'circle', source: 'strv', filter: ['!', ['has', 'point_count']],
+        paint: { 'circle-radius': 12, 'circle-color': ['get', 'color'],
+          'circle-stroke-width': ['get', 'ringW'], 'circle-stroke-color': ['get', 'ring'] } });
+      map.addLayer({ id: 'strv-labels', type: 'symbol', source: 'strv', filter: ['!', ['has', 'point_count']],
+        layout: { 'text-field': ['get', 'label'], 'text-size': 12, 'text-font': ['Noto Sans Regular'] },
+        paint: { 'text-color': '#000', 'text-halo-color': '#fff', 'text-halo-width': 0.8 } });
+
+      map.on('click', 'strv-circles', e => showPopup(popupHtml(visible[e.features[0].properties.k], false), e.lngLat));
+      map.on('click', 'gone-circles', e => showPopup(popupHtml(visibleGone[e.features[0].properties.k], true), e.lngLat));
+      map.on('click', 'clusters', e => {
+        const src = map.getSource('strv');
+        src.getClusterExpansionZoom(e.features[0].properties.cluster_id, (err, zoom) => {
+          if (!err) map.easeTo({ center: e.features[0].geometry.coordinates, zoom: Math.min(zoom, 18), duration: 700 });
+        });
+      });
+      ['strv-circles', 'gone-circles', 'clusters'].forEach(id => {
+        map.on('mouseenter', id, () => map.getCanvas().style.cursor = 'pointer');
+        map.on('mouseleave', id, () => map.getCanvas().style.cursor = '');
+      });
+
+      setSnapshot(SNAPS.length - 1);   // open on the latest scrape
+      document.getElementById('loading').remove();
+    });
+  }
+
+  // ---------- control wiring ----------
+  ['complianceCheckbox', 'verifiedLicenseCheckbox', 'compareToggle', 'showGone'].forEach(id =>
+    document.getElementById(id).addEventListener('change', applyFilters));
+  document.getElementById('propertySearchInput').addEventListener('input', applyFilters);
+  document.getElementById('companyInput').addEventListener('input', onCompanyChange);
+  document.getElementById('companyOnly').addEventListener('change', onCompanyChange);
+  document.getElementById('companyAgent').addEventListener('change', onCompanyChange);
+  document.getElementById('overLimitSlider').addEventListener('input', e => {
+    document.getElementById('overLimitValue').textContent = `${e.target.value} guests over`; applyFilters();
+  });
+  document.getElementById('licenseCountSlider').addEventListener('input', e => {
+    document.getElementById('licenseCountValue').textContent = `${e.target.value} or more`; applyFilters();
+  });
+  document.getElementById('advancedFiltersBtn').addEventListener('click', e => {
+    const expanded = document.getElementById('advancedFiltersContent').classList.toggle('expanded');
+    e.target.setAttribute('aria-expanded', String(expanded));
+    e.target.textContent = `Advanced filters ${expanded ? '▾' : '▸'}`;
+  });
+  document.getElementById('resetZoomBtn').addEventListener('click', () => {
+    const pts = visible.length ? visible : current;
+    if (!pts.length) return;
+    const lons = pts.map(p => p.lon), lats = pts.map(p => p.lat);
+    map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: 80, duration: 900 });
+  });
+  const collapse = (btnId, panelId) => document.getElementById(btnId).addEventListener('click', e => {
+    const c = document.getElementById(panelId).classList.toggle('collapsed');
+    e.target.textContent = c ? 'Show' : 'Hide';
+  });
+  collapse('toggleFiltersBtn', 'filterPanel');
+  collapse('toggleCompanyBtn', 'companyPanel');
+  document.getElementById('mobilePopupClose').addEventListener('click', () => document.getElementById('mobilePopupOverlay').classList.remove('active'));
+  document.getElementById('mobilePopupOverlay').addEventListener('click', e => { if (e.target.id === 'mobilePopupOverlay') e.target.classList.remove('active'); });
+
+  start().catch(err => { document.getElementById('loading').textContent = 'Could not load data: ' + err.message; console.error(err); });
+  </script>
+</body>
+</html>
