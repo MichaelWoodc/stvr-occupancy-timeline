@@ -206,9 +206,10 @@
     <div id="totalCount" style="font-weight:bold;margin-bottom:6px">Total: 0</div>
     <div id="municipalityCheckboxes"></div>
 
-    <div class="slider-label">Min over-limit:</div>
-    <input type="range" id="overLimitSlider" min="0" max="6" value="0" step="1" style="width:100%;">
-    <div id="overLimitValue">0 guests over</div>
+    <div class="slider-label">Count as a violation when over by at least:</div>
+    <input type="range" id="overLimitSlider" min="1" max="10" value="3" step="1" style="width:100%;" aria-label="Minimum guests over the limit to count as a violation">
+    <div id="overLimitValue">3 guests over</div>
+    <div class="muted">Listings over by less stay green: small overages can come from permits grandfathered under earlier, more generous rules.</div>
 
     <div class="slider-label">Min permit count:</div>
     <input type="range" id="licenseCountSlider" min="1" max="3" value="1" step="1" style="width:100%;">
@@ -280,7 +281,9 @@
   // violations only when "Include estimated or probable violations" is checked.
   const includeEst = () => document.getElementById('estimatedCheckbox').checked;
   // r.mo: confirmed compliant by direct contact with the host (sources/manual_overrides.json); never counted.
-  const counted = r => !!r && !r.mo && (r.o ?? 0) > 0 && (r.k === 'h' || includeEst());
+  // Minimum guests over the limit to count as a violation (slider, default 3); smaller overages stay green.
+  const minOver = () => Number(document.getElementById('overLimitSlider').value) || 1;
+  const counted = r => !!r && !r.mo && (r.o ?? 0) >= minOver() && (r.k === 'h' || includeEst());
   // Change rings (compare mode): each is paired with a legend label; dark tones so they read against the fill.
   const RING = { worse: '#5b0f10', better: '#0b4f16', added: '#1976d2' };
   const fmt = n => (n == null || !isFinite(n)) ? 'N/A' : Number(n).toLocaleString('en-US', { maximumFractionDigits: 1 });
@@ -400,10 +403,11 @@
         // Over the limit: red = high confidence, orange = estimated (when included), light gray = over an
         // estimated limit but not counted.
         const color = isGone ? COLORS.neutral : loc.isOverCapacity ? (loc.isHigh ? COLORS.critical : COLORS.serious)
-          : loc.dc ? COLORS.combo   // detected combo: within the limit once missing nearby permits are added
-          : (loc.o ?? 0) > 0 && !loc.mo ? COLORS.uncounted : COLORS.good;
+          : (loc.o ?? 0) >= minOver() && !loc.mo && !loc.isHigh && !loc.dc ? COLORS.uncounted : COLORS.good;
         const label = !isGone && loc.isOverCapacity ? String(loc.overAmount) : '';
         let ring = municipalityColors[loc.m] || '#000', ringW = 2;
+        // Detected combo (likely just permit numbers missing from the listing): green with a yellow ring.
+        if (!isGone && loc.dc) { ring = COLORS.combo; ringW = 5; }
         if (!isGone && compare && snapIndex > 0) {
           if (change === 'worse') { ring = RING.worse; ringW = 5; }
           else if (change === 'better') { ring = RING.better; ringW = 5; }
@@ -424,12 +428,10 @@
   // ======================================================================
   function filterState() {
     const showViolationsOnly = document.getElementById('complianceCheckbox').checked;
-    const minOver = Number(document.getElementById('overLimitSlider').value) || 0;
     return {
       // "Came into compliance" lists listings that are no longer violations, so the over-limit filters step aside.
       fixedOnly: document.getElementById('fixedCheckbox').checked && snapIndex > 0,
-      effectiveMin: document.getElementById('fixedCheckbox').checked && snapIndex > 0 ? null
-        : showViolationsOnly ? Math.max(1, minOver) : (minOver > 0 ? minOver : null),
+      violationsOnly: showViolationsOnly && !(document.getElementById('fixedCheckbox').checked && snapIndex > 0),
       verifiedOnly: document.getElementById('verifiedLicenseCheckbox').checked,
       minLicenseCount: Number(document.getElementById('licenseCountSlider').value) || 1,
       search: document.getElementById('propertySearchInput').value.trim().toLowerCase().replace(/\s+/g, ' '),
@@ -453,7 +455,7 @@
 
   function passes(loc, f, ignoreMunicipality) {
     if (!ignoreMunicipality && !activeMunicipalities.has(loc.m)) return false;
-    if (f.effectiveMin !== null && (!loc.isOverCapacity || (loc.o ?? 0) < f.effectiveMin)) return false;
+    if (f.violationsOnly && !loc.isOverCapacity) return false;
     if (f.fixedOnly && !cameIntoCompliance(loc)) return false;
     if (f.minLicenseCount > 1 && loc.licenseCount < f.minLicenseCount) return false;
     if (f.verifiedOnly && !loc.hasVerifiedLicense) return false;
@@ -662,7 +664,7 @@
     if (q) p.set('q', q);
     if (activeMunicipalities.size !== municipalityNames.length) p.set('mun', [...activeMunicipalities].join(LIST_SEP));
     const min = document.getElementById('overLimitSlider').value, lic = document.getElementById('licenseCountSlider').value;
-    if (min !== '0') p.set('min', min);
+    if (min !== '3') p.set('min', min);
     if (lic !== '1') p.set('lic', lic);
     if (activeLicenseTypes.size !== availableLicenseTypes.length) p.set('pt', [...activeLicenseTypes].join(LIST_SEP));
     if (activeRentalTypes.size !== availableRentalTypes.length) p.set('rt', [...activeRentalTypes].join(LIST_SEP));
@@ -810,10 +812,10 @@
   function renderLegend() {
     const compare = document.getElementById('compareToggle').checked && snapIndex > 0;
     const row = (bg, ring, text) => `<div class="row"><span class="dot" style="background:${bg};border-color:${ring}"></span>${text}</div>`;
-    let html = row(COLORS.critical, '#fff', 'High-confidence violation (number = guests over permits)') +
+    let html = row(COLORS.critical, '#fff', `High-confidence violation, ${minOver()}+ over (number = guests over)`) +
       (includeEst() ? row(COLORS.serious, '#fff', 'Estimated violation (limit estimated)')
                     : row(COLORS.uncounted, '#fff', 'Over an estimated limit (not counted)')) +
-      row(COLORS.combo, '#fff', 'Detected combo: permits missing from listing text') +
+      row(COLORS.good, COLORS.combo, 'Yellow ring: detected combo, permit numbers missing from listing') +
       row(COLORS.good, '#fff', 'Within the limit');
     if (compare) html += row('#fff', RING.worse, 'Dark red ring: more guests than previous scrape') +
       row('#fff', RING.better, 'Dark green ring: fewer guests than previous scrape') +
@@ -863,6 +865,7 @@
       : loc.mo ? `<div class="ok-text">✓ Confirmed compliant</div><div class="muted">${esc(loc.mo)}</div>`
       : loc.dc ? `<div class="combo-text">Detected combo: not all of its permits are in the listing description. Adding the permit${loc.permits.filter(p => p.inferred).length > 1 ? 's' : ''} marked below covers the ${fmt(loc.g)} guests advertised.</div>`
       : over <= 0 ? `<div class="ok-text">✓ Within the ${high ? '' : 'estimated '}limit</div>`
+      : over < minOver() ? `<div class="ok-text">✓ ${fmt(over)} over, below the ${minOver()}-guest threshold (not counted)</div>`
       : high ? `<div class="warning-text">⚠️ High-confidence violation: ${fmt(over)} ${guestsWord} over what its permits allow</div>`
       : `<div class="est-text">Estimated or probable violation: ${fmt(over)} ${guestsWord} over an estimated limit${includeEst() ? '' : ' (not counted unless estimated violations are included)'}</div>`;
     const permits = loc.permits.length ? `
@@ -976,10 +979,16 @@
   }
   function showPopup(html, lngLat) {
     if (window.innerWidth <= 768) {
-      document.getElementById('mobilePopupContent').innerHTML = html;
+      const box = document.getElementById('mobilePopupContent');
+      box.innerHTML = html;
       document.getElementById('mobilePopupOverlay').classList.add('active');
+      box.scrollTop = 0;
     } else {
-      new maplibregl.Popup({ closeButton: true, closeOnClick: true, maxWidth: '360px' }).setLngLat(lngLat).setHTML(html).addTo(map);
+      // focusAfterOpen would focus the first link ("View listing", near the bottom) and scroll the card down.
+      const pop = new maplibregl.Popup({ closeButton: true, closeOnClick: true, maxWidth: '360px', focusAfterOpen: false })
+        .setLngLat(lngLat).setHTML(html).addTo(map);
+      const body = pop.getElement().querySelector('.popup-content');
+      if (body) body.scrollTop = 0;
     }
   }
 
@@ -1014,6 +1023,7 @@
         version: 8,
         glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
         sources: { osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256,
+          maxzoom: 19,   // OSM has no tiles past 19; MapLibre stretches level 19 when zoomed further
           attribution: '© OpenStreetMap contributors' } },
         layers: [{ id: 'osm', type: 'raster', source: 'osm' }]
       },
@@ -1126,7 +1136,8 @@
   document.getElementById('companyOnly').addEventListener('change', onCompanyChange);
   document.getElementById('companyAgent').addEventListener('change', onCompanyChange);
   document.getElementById('overLimitSlider').addEventListener('input', e => {
-    document.getElementById('overLimitValue').textContent = `${e.target.value} guests over`; applyFilters();
+    document.getElementById('overLimitValue').textContent = `${e.target.value} guests over`;
+    renderTicks(); setSnapshot(snapIndex);   // what counts as a violation changed: recount everything
   });
   document.getElementById('licenseCountSlider').addEventListener('input', e => {
     document.getElementById('licenseCountValue').textContent = `${e.target.value} or more`; applyFilters();
