@@ -110,6 +110,7 @@
     .maplibregl-popup-close-button { width: 30px; height: 30px; font-size: 24px; line-height: 26px; }
     .warning-text { color: #b3261e; font-weight: bold; background: #ffebee; padding: 4px 6px; border-radius: 4px; margin: 4px 0; display: inline-block; }
     .ok-text { color: #006c10; font-weight: bold; }
+    .est-text { color: #7a3d00; font-weight: bold; background: #fff1e6; padding: 4px 6px; border-radius: 4px; margin: 4px 0; display: inline-block; }
     .verified-section { margin-top: 8px; padding-top: 6px; border-top: 1px dashed #ccc; }
     .license-list { max-height: 160px; margin-top: 6px; overflow-y: auto; border: 1px solid #ddd; border-radius: 4px; }
     .license-card { padding: 7px; border-bottom: 1px solid #e5e5e5; }
@@ -158,6 +159,8 @@
     </div>
     <div class="section-title">Compliance</div>
     <label class="filter-item"><input type="checkbox" id="complianceCheckbox"> Show violations only</label>
+    <label class="filter-item small" title="Listings over a limit estimated from bedrooms: no permit found, a permit not on the city list, or outside the City of Savannah"><input type="checkbox" id="estimatedCheckbox"> Include estimated or probable violations</label>
+    <div class="muted" style="margin:-3px 0 6px 26px">Off: only high-confidence violations, where the limit is the guests permitted on every permit the listing quotes, added up.</div>
     <label class="filter-item"><input type="checkbox" id="verifiedLicenseCheckbox"> Permit found in listing</label>
 
     <div class="section-title">Search</div>
@@ -235,7 +238,12 @@
     });
   }
 
-  const COLORS = { critical: '#dc3c3d', good: '#0aac23', serious: '#f18a59', neutral: '#8a8a8a', newRing: '#1976d2' };
+  const COLORS = { critical: '#dc3c3d', good: '#0aac23', serious: '#f18a59', neutral: '#8a8a8a', newRing: '#1976d2', uncounted: '#c4c4c4' };
+  // Violation confidence. High (rec.k === 'h'): a Savannah listing whose limit is the sum of the guests the city
+  // permit list allows for every permit it quotes. Any other limit is estimated; those listings count as
+  // violations only when "Include estimated or probable violations" is checked.
+  const includeEst = () => document.getElementById('estimatedCheckbox').checked;
+  const counted = r => !!r && (r.o ?? 0) > 0 && (r.k === 'h' || includeEst());
   // Change rings (compare mode): each is paired with a legend label; dark tones so they read against the fill.
   const RING = { worse: '#5b0f10', better: '#0b4f16', added: '#1976d2' };
   const fmt = n => (n == null || !isFinite(n)) ? 'N/A' : Number(n).toLocaleString('en-US', { maximumFractionDigits: 1 });
@@ -265,7 +273,7 @@
       ...permits.flatMap(p => [p.n, p.addr, p.unit, p.agent])].filter(Boolean).join(' ').toLowerCase().replace(/\s+/g, ' ');
     return {
       ...rec, snap: idx, permits,
-      overAmount: over > 0 ? over : 0, isOverCapacity: over > 0,
+      overAmount: over > 0 ? over : 0, isOverCapacity: counted(rec), isHigh: rec.k === 'h',
       licenseCount: permits.length, hasVerifiedLicense: permits.length > 0, searchText
     };
   }
@@ -343,7 +351,10 @@
         const change = isGone ? 'gone' : changeOf(loc);
         // Fill: red with the number of guests over, or green within the limit (always).
         // In compare mode the ring shows the change since the previous scrape.
-        const color = isGone ? COLORS.neutral : (loc.isOverCapacity ? COLORS.critical : COLORS.good);
+        // Over the limit: red = high confidence, orange = estimated (when included), light gray = over an
+        // estimated limit but not counted.
+        const color = isGone ? COLORS.neutral : loc.isOverCapacity ? (loc.isHigh ? COLORS.critical : COLORS.serious)
+          : (loc.o ?? 0) > 0 ? COLORS.uncounted : COLORS.good;
         const label = !isGone && loc.isOverCapacity ? String(loc.overAmount) : '';
         let ring = municipalityColors[loc.m] || '#000', ringW = 2;
         if (!isGone && compare && snapIndex > 0) {
@@ -355,7 +366,7 @@
         return {
           type: 'Feature',
           geometry: { type: 'Point', coordinates: [loc.dLon ?? loc.lon, loc.dLat ?? loc.lat] },
-          properties: { k, gone: !!isGone, color, label, ring, ringW, over: loc.overAmount }
+          properties: { k, gone: !!isGone, color, label, ring, ringW, over: loc.isOverCapacity ? loc.overAmount : 0 }
         };
       })
     };
@@ -385,7 +396,7 @@
 
   function passes(loc, f, ignoreMunicipality) {
     if (!ignoreMunicipality && !activeMunicipalities.has(loc.m)) return false;
-    if (f.effectiveMin !== null && (loc.o ?? 0) < f.effectiveMin) return false;
+    if (f.effectiveMin !== null && (!loc.isOverCapacity || (loc.o ?? 0) < f.effectiveMin)) return false;
     if (f.minLicenseCount > 1 && loc.licenseCount < f.minLicenseCount) return false;
     if (f.verifiedOnly && !loc.hasVerifiedLicense) return false;
     if (!matchesAdvanced(loc)) return false;
@@ -460,7 +471,7 @@
   // Company focus panel
   // ======================================================================
   function statsFor(list) {
-    const over = list.filter(r => (r.o ?? 0) > 0);
+    const over = list.filter(counted);
     return { listings: list.length, over: over.length, extra: over.reduce((s, r) => s + r.o, 0) };
   }
 
@@ -501,11 +512,12 @@
         const c = { newOver: 0, worse: 0, better: 0, fixed: 0, gone: 0, added: 0 };
         ids.forEach(([, h]) => {
           const a = h[snapIndex - 1], b = h[snapIndex];
-          if (!a) { c.added++; if ((b.o ?? 0) > 0) c.newOver++; return; }
+          if (!a) { c.added++; if (counted(b)) c.newOver++; return; }
           if (!b) { c.gone++; return; }
           const ao = a.o ?? 0, bo = b.o ?? 0;
-          if (bo > ao) { c.worse++; if (ao <= 0 && bo > 0) c.newOver++; }
-          else if (bo < ao) { c.better++; if (ao > 0 && bo <= 0) c.fixed++; }
+          if (bo > ao) c.worse++; else if (bo < ao) c.better++;
+          if (!counted(a) && counted(b)) c.newOver++;
+          if (counted(a) && !counted(b)) c.fixed++;
         });
         changes = `<div class="section-title">Since ${esc(snapDate(SNAPS[snapIndex - 1]))}</div>
           <table class="mini"><tbody>
@@ -585,7 +597,7 @@
   function currentUrl() {
     const p = new URLSearchParams();
     if (SNAPS[snapIndex]) p.set('s', SNAPS[snapIndex].id);
-    [['complianceCheckbox', 'viol'], ['verifiedLicenseCheckbox', 'permit'], ['compareToggle', 'cmp'], ['showGone', 'gone']]
+    [['complianceCheckbox', 'viol'], ['estimatedCheckbox', 'est'], ['verifiedLicenseCheckbox', 'permit'], ['compareToggle', 'cmp'], ['showGone', 'gone']]
       .forEach(([id, key]) => { if (checked(id)) p.set(key, '1'); });
     const q = document.getElementById('propertySearchInput').value.trim();
     if (q) p.set('q', q);
@@ -613,7 +625,7 @@
   // Restore controls from the URL. Called once the checkbox lists exist, before the first render.
   function readUrl() {
     const P = URL_IN, list = k => P.get(k).split(LIST_SEP).filter(Boolean);
-    [['complianceCheckbox', 'viol'], ['verifiedLicenseCheckbox', 'permit'], ['compareToggle', 'cmp'], ['showGone', 'gone']]
+    [['complianceCheckbox', 'viol'], ['estimatedCheckbox', 'est'], ['verifiedLicenseCheckbox', 'permit'], ['compareToggle', 'cmp'], ['showGone', 'gone']]
       .forEach(([id, key]) => { if (P.has(key)) document.getElementById(id).checked = P.get(key) === '1'; });
     if (P.has('only')) document.getElementById('companyOnly').checked = P.get('only') !== '0';
     if (P.has('agent')) document.getElementById('companyAgent').checked = P.get('agent') !== '0';
@@ -676,13 +688,7 @@
   function buildTimeline() {
     const slider = document.getElementById('tlSlider');
     slider.max = Math.max(0, SNAPS.length - 1);
-    const ticks = document.getElementById('tlTicks');
-    ticks.innerHTML = SNAPS.map((s, i) => {
-      const pct = SNAPS.length > 1 ? (i / (SNAPS.length - 1)) * 100 : 50;
-      const edge = SNAPS.length > 1 ? (i === 0 ? ' first' : i === SNAPS.length - 1 ? ' last' : '') : '';
-      return `<div class="tl-tick${edge}" data-i="${i}" style="left:${pct}%" title="${esc(s.note)}"><b>${esc(snapDate(s))}</b>${fmt(s.count)} listings · ${fmt(s.over)} over</div>`;
-    }).join('');
-    ticks.querySelectorAll('.tl-tick').forEach(t => t.addEventListener('click', () => setSnapshot(Number(t.dataset.i))));
+    renderTicks();
     slider.addEventListener('input', () => setSnapshot(Number(slider.value)));
     let timer = null;
     document.getElementById('playBtn').addEventListener('click', e => {
@@ -694,6 +700,19 @@
         setSnapshot(snapIndex + 1);
       }, 1800);
     });
+  }
+
+  // Tick labels: listings and violations counted under the current confidence setting.
+  function renderTicks() {
+    const ticks = document.getElementById('tlTicks');
+    const all = [...history.values()];
+    ticks.innerHTML = SNAPS.map((s, i) => {
+      const pct = SNAPS.length > 1 ? (i / (SNAPS.length - 1)) * 100 : 50;
+      const edge = SNAPS.length > 1 ? (i === 0 ? ' first' : i === SNAPS.length - 1 ? ' last' : '') : '';
+      const over = all.filter(h => counted(h[i])).length;
+      return `<div class="tl-tick${edge}${i === snapIndex ? ' active' : ''}" data-i="${i}" style="left:${pct}%" title="${esc(s.note)}"><b>${esc(snapDate(s))}</b>${fmt(s.count)} listings · ${fmt(over)} ${includeEst() ? 'over' : 'high-conf. over'}</div>`;
+    }).join('');
+    ticks.querySelectorAll('.tl-tick').forEach(t => t.addEventListener('click', () => setSnapshot(Number(t.dataset.i))));
   }
 
   function setSnapshot(i) {
@@ -713,7 +732,10 @@
   function renderLegend() {
     const compare = document.getElementById('compareToggle').checked && snapIndex > 0;
     const row = (bg, ring, text) => `<div class="row"><span class="dot" style="background:${bg};border-color:${ring}"></span>${text}</div>`;
-    let html = row(COLORS.critical, '#fff', 'Over the limit (number = guests over)') + row(COLORS.good, '#fff', 'Within the limit');
+    let html = row(COLORS.critical, '#fff', 'High-confidence violation (number = guests over permits)') +
+      (includeEst() ? row(COLORS.serious, '#fff', 'Estimated violation (limit estimated)')
+                    : row(COLORS.uncounted, '#fff', 'Over an estimated limit (not counted)')) +
+      row(COLORS.good, '#fff', 'Within the limit');
     if (compare) html += row('#fff', RING.worse, 'Dark red ring: more guests than previous scrape') +
       row('#fff', RING.better, 'Dark green ring: fewer guests than previous scrape') +
       row('#fff', RING.added, 'Blue ring: new since previous scrape');
@@ -724,18 +746,43 @@
   // ======================================================================
   // Popups
   // ======================================================================
+  // Bedrooms and guests permitted for one permit card.
+  function permitCapacityHtml(p) {
+    if (p.unlisted) return `<span class="est-text">Not on the city permit list: bedrooms and guests permitted unknown</span><br/>`;
+    if (p.area !== 'Savannah') return `<span class="muted">No occupancy on file for ${esc(p.area || 'this jurisdiction')} permits</span><br/>`;
+    const beds = p.beds != null ? fmt(p.beds) : 'not listed';
+    const guests = p.occ ? fmt(p.occ) : 'not listed';
+    return `<strong>Bedrooms:</strong> ${beds} · <strong>Guests permitted:</strong> ${guests}<br/>` +
+      (p.capsrc === 'bedrooms' ? `<span class="muted">Counts ${fmt(p.cap)} toward the limit (2 per permit bedroom, minimum 4)</span><br/>` : '');
+  }
+
+  // How the limit was set, and why it is estimated when it is.
+  function limitBasis(loc) {
+    if (loc.m !== 'SAVANNAH') return '2 per bedroom plus 2; no permit occupancy list for this jurisdiction';
+    const sav = loc.permits.filter(p => p.area === 'Savannah');
+    if (loc.k === 'h') return sav.length > 1 ? `combo listing: guests permitted on its ${sav.length} permits, added up` : 'guests permitted on its permit';
+    if (!sav.length) return 'no Savannah permit found in the listing; 2 per listing bedroom, minimum 4';
+    const reasons = [];
+    const unlisted = sav.filter(p => p.unlisted).map(p => p.n);
+    const noOcc = sav.filter(p => !p.unlisted && p.capsrc !== 'list').map(p => p.n);
+    if (unlisted.length) reasons.push(`${unlisted.join(', ')} ${unlisted.length > 1 ? 'are' : 'is'} not on the city permit list`);
+    if (noOcc.length) reasons.push(`no guests permitted listed for ${noOcc.join(', ')}`);
+    return reasons.join('; ') + (loc.po ? '; limit adds up only the permits with a known capacity' : '; 2 per listing bedroom, minimum 4');
+  }
+
   function popupHtml(loc, isGone) {
-    const over = loc.o ?? 0;
+    const over = loc.o ?? 0, high = loc.k === 'h', guestsWord = `guest${over === 1 ? '' : 's'}`;
     const status = isGone
       ? `<div class="muted">Not found in the ${esc(snapDate(SNAPS[snapIndex]))} scrape; shown from ${esc(snapDate(SNAPS[snapIndex - 1]))}.</div>`
-      : (over > 0 ? `<div class="warning-text">⚠️ Over the limit by ${fmt(over)} guest${over === 1 ? '' : 's'}</div>` : `<div class="ok-text">✓ Within the limit</div>`);
+      : over <= 0 ? `<div class="ok-text">✓ Within the ${high ? '' : 'estimated '}limit</div>`
+      : high ? `<div class="warning-text">⚠️ High-confidence violation: ${fmt(over)} ${guestsWord} over what its permits allow</div>`
+      : `<div class="est-text">Estimated or probable violation: ${fmt(over)} ${guestsWord} over an estimated limit${includeEst() ? '' : ' (not counted unless estimated violations are included)'}</div>`;
     const permits = loc.permits.length ? `
       <div class="verified-section"><strong>Permits found in listing (${loc.permits.length}):</strong>
         <div class="license-list">${loc.permits.map((p, i) => `
           <div class="license-card"><strong>${esc(p.n || 'N/A')}</strong>${p.area ? ` (${esc(p.area)})` : ''}<br/>
             ${p.addr ? `<strong>Address:</strong> ${esc(p.addr)}${p.unit ? ' Unit ' + esc(p.unit) : ''}<br/>` : ''}
-            ${p.occ ? `<strong>Permit max occupancy:</strong> ${fmt(p.occ)}<br/>` : ''}
-            ${p.cap != null ? `<strong>Counts toward limit:</strong> ${fmt(p.cap)} <span class="muted">(${p.capsrc === 'list' ? 'max occupancy on the city permit list' : '2 per permit bedroom, minimum 4'})</span><br/>` : ''}
+            ${permitCapacityHtml(p)}
             ${p.owner ? `<strong>Type:</strong> ${esc(p.owner)}<br/>` : ''}
             ${p.hist ? `<strong>Historic district:</strong> ${esc(p.hist)}<br/>` : ''}
             ${p.agent ? `<strong>Rental agent:</strong> ${esc(p.agent)}` : ''}</div>`).join('')}
@@ -744,15 +791,10 @@
     const histRows = SNAPS.map((s, i) => {
       const r = h[i];
       return `<tr class="${i === snapIndex ? 'current' : ''}"><td>${esc(snapDate(s))}</td>` +
-        (r ? `<td class="num">${fmt(r.g)}</td><td class="num">${fmt(r.a)}</td><td class="num">${(r.o ?? 0) > 0 ? '+' + fmt(r.o) : '–'}</td><td>${esc(r.h)}</td>`
+        (r ? `<td class="num">${fmt(r.g)}</td><td class="num">${fmt(r.a)}</td><td class="num">${(r.o ?? 0) > 0 ? '+' + fmt(r.o) + (r.k === 'h' ? '' : ' est.') : '–'}</td><td>${esc(r.h)}</td>`
            : `<td colspan="4" class="muted">not listed</td>`) + '</tr>';
     }).join('');
-    const limitNote = loc.m === 'SAVANNAH'
-      ? (loc.po ? (loc.permits.filter(p => p.area === 'Savannah').length > 1
-          ? `Savannah combo listing: sum of its ${loc.permits.filter(p => p.area === 'Savannah').length} permits' occupancy`
-          : 'Savannah: from the permit in the listing (see below)')
-        : 'Savannah: 2 per bedroom, minimum 4 (no permit occupancy found)')
-      : '2 per bedroom plus 2';
+    const limitNote = limitBasis(loc);
     return `<div class="popup-content">
       <div class="popup-title">${esc(loc.t || 'Listing')}</div>
       ${loc.ti ? `<div style="margin-bottom:4px">${esc(loc.ti)}</div>` : ''}
@@ -763,7 +805,7 @@
       <strong>Municipality:</strong> ${esc(loc.m)}<hr/>
       <strong>Advertised guests:</strong> ${fmt(loc.g)}<br/>
       <strong>Bedrooms:</strong> ${fmt(loc.b)}<br/>
-      <strong>Legal limit:</strong> ${fmt(loc.a)} <span class="muted">(${limitNote})</span><br/>
+      <strong>${high ? 'Legal limit' : 'Estimated limit'}:</strong> ${fmt(loc.a)} <span class="muted">(${esc(limitNote)})</span><br/>
       ${status}
       ${loc.nd ? `<div class="muted">Map point is ${fmt(loc.nd)} m outside Chatham County; assigned to the nearest jurisdiction.</div>` : ''}
       ${occupancyChart(loc)}
@@ -803,7 +845,7 @@
     const limitMarks = limit == null ? '' :
       `<rect x="${L}" y="${T}" width="${W - L - R}" height="${Math.max(0, y(limit) - T)}" fill="${CHART.over}" opacity="0.08"/>` +
       `<line x1="${L}" x2="${W - R}" y1="${y(limit)}" y2="${y(limit)}" stroke="${CHART.limit}" stroke-width="2" stroke-dasharray="5 4"/>` +
-      `<text x="${W - R + 8}" y="${y(limit) + 4}" font-size="11" fill="#1f1f1f">${fmt(limit)} legal limit</text>`;
+      `<text x="${W - R + 8}" y="${y(limit) + 4}" font-size="11" fill="#1f1f1f">${fmt(limit)} ${loc.k === 'h' ? 'legal limit' : 'est. limit'}</text>`;
     const gl = pts.map(p => `${x(p.i)},${y(p.r.g)}`).join(' ');
     const guestLine = pts.length > 1 ? `<polyline points="${gl}" fill="none" stroke="${CHART.guests}" stroke-width="2" stroke-linejoin="round"/>` : '';
     // Each point: value label (with the amount over/under the limit), hover tooltip, larger hit target.
@@ -819,7 +861,7 @@
     }).join('');
     const legend = `<div style="display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:#1f1f1f;margin:2px 0 0">
         <span><svg width="18" height="8"><line x1="0" x2="18" y1="4" y2="4" stroke="${CHART.guests}" stroke-width="2"/></svg> Advertised guests</span>
-        ${limit != null ? `<span><svg width="18" height="8"><line x1="0" x2="18" y1="4" y2="4" stroke="${CHART.limit}" stroke-width="2" stroke-dasharray="5 4"/></svg> Legal limit</span>
+        ${limit != null ? `<span><svg width="18" height="8"><line x1="0" x2="18" y1="4" y2="4" stroke="${CHART.limit}" stroke-width="2" stroke-dasharray="5 4"/></svg> ${loc.k === 'h' ? 'Legal limit' : 'Estimated limit'}</span>
         <span><svg width="14" height="10"><rect width="14" height="10" fill="${CHART.over}" opacity="0.18"/></svg> Over the limit</span>` : ''}</div>`;
     // The limit can differ between scrapes (different permit matches or bedroom counts): say so.
     const otherLimits = pts.filter(p => p.r.a != null && limit != null && p.r.a !== limit)
@@ -928,6 +970,7 @@
   }
 
   // ---------- control wiring ----------
+  document.getElementById('estimatedCheckbox').addEventListener('change', () => { renderTicks(); setSnapshot(snapIndex); });
   ['complianceCheckbox', 'verifiedLicenseCheckbox', 'compareToggle', 'showGone'].forEach(id =>
     document.getElementById(id).addEventListener('change', applyFilters));
   document.getElementById('propertySearchInput').addEventListener('input', applyFilters);

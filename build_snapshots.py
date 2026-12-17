@@ -142,6 +142,7 @@ def permit_capacity(p):
 # ---------------------------------------------------------------- readers
 def read_july():
     """July 2026 scrape as published in MichaelWoodc/stvr_map at commit f7ecfbf0 (2026-07-24)."""
+    sav = savannah_permit_index()   # July's permits carry max occupancy but not bedrooms: take those from the city list
     text = (SOURCES / '2026-07_stvr_map_f7ecfbf0_locations.js').read_text(encoding='utf-8')
     rows = json.loads(text[text.index('['):text.rindex(']') + 1])
     out = []
@@ -150,6 +151,7 @@ def read_july():
         for p in r.get('verified_licenses') or []:
             permits.append({'n': p.get('permit_number') or '', 'addr': p.get('address') or '', 'unit': p.get('unit') or '',
                             'occ': num(p.get('max_occupancy')), 'agent': p.get('agent_name') or '',
+                            'beds': (sav.get((p.get('permit_number') or '').upper()) or {}).get('beds'),
                             'owner': p.get('owner_occupied') or '', 'hist': p.get('historic_district') or '',
                             'area': 'Savannah'})
         out.append({'url': (r.get('url') or '').strip(), 'host': r.get('host_name') or '', 'work': '',
@@ -185,6 +187,14 @@ def read_december():
                 for match in json.loads(sav_file.read_text(encoding='utf-8')).get('matches', []):
                     if match.get('kind') not in ('labeled', 'number only'):
                         continue    # year-based numbers are county/Tybee permits with no occupancy on file
+                    if not match.get('registry'):
+                        # Quoted with an "SVR" label but not on the city's list (expired, mistyped or never
+                        # issued): its occupancy is unknown, so this listing's limit can't be confirmed.
+                        if match.get('kind') == 'labeled' and match.get('number'):
+                            key = 'SVR-' + str(match['number']).zfill(5)
+                            permits.append(sav[key] if key in sav else
+                                           {'n': key, 'area': 'Savannah', 'unlisted': True})
+                        continue
                     for reg in match.get('registry', []):
                         key = (reg.get('permit') or '').upper()
                         permits.append(sav[key] if key in sav else {
@@ -264,6 +274,12 @@ def build_snapshot(sid, label, reader, note):
                         sav_occ += cap
             permits.append(p)
         r['permits'] = permits
+        # High confidence: a Savannah listing whose limit is the sum of the max occupancy the city list gives for
+        # every permit it quotes. Anything else (no permit, a permit not on the list or without a listed
+        # occupancy, or outside the city) uses an estimated limit.
+        sav_permits = [p for p in permits if p.get('area') == 'Savannah']
+        high = (muni == 'SAVANNAH' and bool(sav_permits) and
+                all(p.get('capsrc') == 'list' and not p.get('unlisted') for p in sav_permits))
         allowed = allowed_guests(muni, r['bedrooms'], sav_occ)
         guests = r['guests']
         rec = {'id': rid, 'u': f'https://www.airbnb.com/rooms/{rid}', 'h': r['host'], 'g': guests,
@@ -273,15 +289,17 @@ def build_snapshot(sid, label, reader, note):
         if r['title']: rec['ti'] = r['title']
         if r['work']: rec['w'] = r['work']
         if sav_occ: rec['po'] = sav_occ
+        if high: rec['k'] = 'h'
         if r['permits']:
             rec['p'] = [{k: v for k, v in p.items() if v not in ('', None)} for p in r['permits']]
         records.append(rec)
         rec['_permits_private'] = r['permits']   # keeps agent email/phone for company grouping; removed before writing
     over = sum(1 for x in records if (x['o'] or 0) > 0)
+    over_high = sum(1 for x in records if (x['o'] or 0) > 0 and x.get('k') == 'h')
     near = sum(1 for x in records if x.get('nd'))
-    meta = {'near_county_kept': near, 'id': sid, 'label': label, 'note': note, 'count': len(records), 'over': over,
+    meta = {'near_county_kept': near, 'id': sid, 'label': label, 'note': note, 'count': len(records), 'over': over, 'over_high': over_high,
             'captured': {'from': span[0], 'to': span[1]} if span else None, 'dropped': dropped}
-    print(f'  {label}: {len(records)} listings ({near} within {NEAR_COUNTY_METERS} m outside the county), {over} over the limit; dropped {dropped}')
+    print(f'  {label}: {len(records)} listings ({near} within {NEAR_COUNTY_METERS} m outside the county), {over} over the limit ({over_high} high confidence); dropped {dropped}')
     return meta, records
 
 
