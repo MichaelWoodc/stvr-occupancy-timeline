@@ -6,8 +6,8 @@ window.SNAPSHOTS = [
   "label": "July 2026",
   "note": "Airbnb listings as published on the original compliance map (MichaelWoodc/stvr_map, commit f7ecfbf0, 2026-07-24).",
   "count": 4038,
-  "over": 650,
-  "over_high": 158,
+  "over": 623,
+  "over_high": 135,
   "captured": {
    "from": "2026-07-18",
    "to": "2026-07-24"
@@ -26,8 +26,8 @@ window.SNAPSHOTS = [
   "label": "December 2026",
   "note": "Listing-by-listing Airbnb capture; permit numbers read from listing text and matched to city and county registries.",
   "count": 4347,
-  "over": 642,
-  "over_high": 152,
+  "over": 618,
+  "over_high": 134,
   "captured": {
    "from": "2026-12-05",
    "to": "2026-12-09"

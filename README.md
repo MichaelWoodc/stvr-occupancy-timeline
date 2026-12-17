@@ -16,7 +16,7 @@ It is built on the original July 2026 compliance map (`MichaelWoodc/stvr_map`, c
   - counts of the company's listings that advertised more or fewer guests, became newly over, stopped being over, appeared or disappeared since the previous scrape
 
   A listing belongs to a company through its host. Unless you turn it off, it also counts when a Savannah permit it quotes names that company as rental agent. "Most listings over the limit" ranks companies at the selected scrape; click one to check or uncheck it.
-- **Popups.** Click a dot to see the listing's advertised guests, bedrooms, legal limit and how the limit was set; a line plot of advertised guests by scrape date around a dashed horizontal line at the legal limit (the area above it is shaded); a table of the listing across all scrapes; and any permits quoted in the listing.
+- **Popups.** Click a dot to see the listing's advertised guests, bedrooms, legal limit and how the limit was set; a line plot of advertised guests and bedrooms by scrape date around a dashed horizontal line at the legal limit (the area above it is shaded); a table of the listing across all scrapes; and any permits quoted in the listing.
 - **Violation confidence.** By default only high-confidence violations are counted and shown in red. Check *Include estimated or probable violations* to count the rest too. Every count on the page (timeline, company panel, clusters) follows this setting.
 - **Filters (left).** These carry over from the original map: violations only, permit found in the listing, text search, municipalities (Savannah included), minimum guests over, minimum permit count, permit type and rental type.
 - **Sharing.** Every setting (scrape, ring and gone options, filters, checked companies, map position and zoom) is kept in the page address as you change it. **Share this page** (top right) copies that address, so whoever opens it sees the same view.
@@ -38,7 +38,11 @@ These are the rules the original map applied:
 - a permit on the list with no guests-permitted number
 - a listing outside the City of Savannah, where there is no occupancy list
 
-A combo listing whose other permit numbers were not written in the listing, or were not detected, can look over an estimated limit when it is not. That is why those are off by default. Each permit card shows the permit's bedrooms and guests permitted from the city list. July's permit data carries guests permitted but not bedrooms, so July cards take bedrooms from the December 2026 list. July kept only permits that were found on the list, so a July listing can look high-confidence even though it also quoted a number that isn't on the list.
+- a **possible combo**: a Savannah listing over the total of the permits it quotes, where the city list has other permits at the same street address with the same rental agent that no listing in that scrape quotes. Those permits are added, in unit order, until the advertised guests fit, and are marked on the permit card as not quoted in the listing.
+
+A combo listing whose other permit numbers were not written in the listing, or were not detected, can look over an estimated limit when it is not. That is why those are off by default.
+
+**Confirmed compliant.** `sources/manual_overrides.json` lists listings confirmed compliant by direct contact with the host, each with a note: for example, a combo listing, or a permit grandfathered under the city's earlier occupancy rules. These are never counted as violations; the popup shows the note. The file now holds Anderson VIP Concierge's listings. Each permit card shows the permit's bedrooms and guests permitted from the city list. July's permit data carries guests permitted but not bedrooms, so July cards take bedrooms from the December 2026 list. July kept only permits that were found on the list. So SVR numbers the same listing quotes in December that are not on the list are carried back to its July copy, and that listing's July limit counts as estimated.
 
 Some Savannah listings combine several units and quote a permit for each ("combo listings"). Their limit is the total of those permits, so a 1-bedroom permit still adds its minimum of 4. For example, listing 669669543066757661 quotes SVR-00786, SVR-00787 and SVR-00788 at 6 each, for a limit of 18. Outside the city there is no permit list with occupancy, so the limit is calculated from bedrooms.
 
@@ -46,8 +50,8 @@ Some Savannah listings combine several units and quote a permit for each ("combo
 
 | Snapshot | Source | Listings | Over the limit (all) | High confidence |
 |---|---|---|---|---|
-| Jul 18–24, 2026 | Original map data (`sources/2026-07_stvr_map_f7ecfbf0_locations.js`); assembled in `stvr_map` between these dates, exact scrape day not recorded | 4,038 | 650 | 158 |
-| Dec 5–9, 2026 | Listing-by-listing capture | 4,347 | 642 | 152 |
+| Jul 18–24, 2026 | Original map data (`sources/2026-07_stvr_map_f7ecfbf0_locations.js`); assembled in `stvr_map` between these dates, exact scrape day not recorded | 4,038 | 623 | 135 |
+| Dec 5–9, 2026 | Listing-by-listing capture | 4,347 | 618 | 134 |
 
 The December listing count includes 5 listings whose map point is less than 628 m outside the county line. Airbnb shows only an approximate location, so these are assigned to the nearest jurisdiction and say so in their popup. Points farther outside are dropped. Vernonburg is excluded, as in the original map.
 
@@ -73,6 +77,7 @@ build_snapshots.py       builds data/ from the scrapes
 data/snapshots.js        list of snapshots (generated)
 data/snapshot_*.js       one file per scrape (generated)
 data/municipalities.js   jurisdiction boundaries (generated, simplified)
+sources/manual_overrides.json  listings confirmed compliant by contact with the host
 data/companies.js        company groups: id, name, other names (generated; no contact details)
 sources/                 July 2026 map data and the municipality boundary file
 ```

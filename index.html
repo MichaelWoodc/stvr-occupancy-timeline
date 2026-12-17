@@ -243,7 +243,8 @@
   // permit list allows for every permit it quotes. Any other limit is estimated; those listings count as
   // violations only when "Include estimated or probable violations" is checked.
   const includeEst = () => document.getElementById('estimatedCheckbox').checked;
-  const counted = r => !!r && (r.o ?? 0) > 0 && (r.k === 'h' || includeEst());
+  // r.mo: confirmed compliant by direct contact with the host (sources/manual_overrides.json); never counted.
+  const counted = r => !!r && !r.mo && (r.o ?? 0) > 0 && (r.k === 'h' || includeEst());
   // Change rings (compare mode): each is paired with a legend label; dark tones so they read against the fill.
   const RING = { worse: '#5b0f10', better: '#0b4f16', added: '#1976d2' };
   const fmt = n => (n == null || !isFinite(n)) ? 'N/A' : Number(n).toLocaleString('en-US', { maximumFractionDigits: 1 });
@@ -354,7 +355,7 @@
         // Over the limit: red = high confidence, orange = estimated (when included), light gray = over an
         // estimated limit but not counted.
         const color = isGone ? COLORS.neutral : loc.isOverCapacity ? (loc.isHigh ? COLORS.critical : COLORS.serious)
-          : (loc.o ?? 0) > 0 ? COLORS.uncounted : COLORS.good;
+          : (loc.o ?? 0) > 0 && !loc.mo ? COLORS.uncounted : COLORS.good;
         const label = !isGone && loc.isOverCapacity ? String(loc.overAmount) : '';
         let ring = municipalityColors[loc.m] || '#000', ringW = 2;
         if (!isGone && compare && snapIndex > 0) {
@@ -748,12 +749,14 @@
   // ======================================================================
   // Bedrooms and guests permitted for one permit card.
   function permitCapacityHtml(p) {
-    if (p.unlisted) return `<span class="est-text">Not on the city permit list: bedrooms and guests permitted unknown</span><br/>`;
+    if (p.unlisted) return `<span class="est-text">Not on the city permit list: bedrooms and guests permitted unknown</span><br/>` +
+      (p.carried ? `<span class="muted">Quoted in the December 2026 listing text; carried back to this scrape.</span><br/>` : '');
     if (p.area !== 'Savannah') return `<span class="muted">No occupancy on file for ${esc(p.area || 'this jurisdiction')} permits</span><br/>`;
     const beds = p.beds != null ? fmt(p.beds) : 'not listed';
     const guests = p.occ ? fmt(p.occ) : 'not listed';
     return `<strong>Bedrooms:</strong> ${beds} · <strong>Guests permitted:</strong> ${guests}<br/>` +
-      (p.capsrc === 'bedrooms' ? `<span class="muted">Counts ${fmt(p.cap)} toward the limit (2 per permit bedroom, minimum 4)</span><br/>` : '');
+      (p.capsrc === 'bedrooms' ? `<span class="muted">Counts ${fmt(p.cap)} toward the limit (2 per permit bedroom, minimum 4)</span><br/>` : '') +
+      (p.inferred ? `<span class="est-text">Not quoted in the listing: same building and rental agent, and no other listing quotes it, so it is counted as a possible combo permit</span><br/>` : '');
   }
 
   // How the limit was set, and why it is estimated when it is.
@@ -763,10 +766,13 @@
     if (loc.k === 'h') return sav.length > 1 ? `combo listing: guests permitted on its ${sav.length} permits, added up` : 'guests permitted on its permit';
     if (!sav.length) return 'no Savannah permit found in the listing; 2 per listing bedroom, minimum 4';
     const reasons = [];
+    const inferred = sav.filter(p => p.inferred).map(p => p.n);
+    if (inferred.length) reasons.push(`possible combo: adds ${inferred.join(', ')} from the same building and rental agent, not quoted in the listing`);
     const unlisted = sav.filter(p => p.unlisted).map(p => p.n);
-    const noOcc = sav.filter(p => !p.unlisted && p.capsrc !== 'list').map(p => p.n);
+    const noOcc = sav.filter(p => !p.unlisted && !p.inferred && p.capsrc !== 'list').map(p => p.n);
     if (unlisted.length) reasons.push(`${unlisted.join(', ')} ${unlisted.length > 1 ? 'are' : 'is'} not on the city permit list`);
     if (noOcc.length) reasons.push(`no guests permitted listed for ${noOcc.join(', ')}`);
+    if (inferred.length && !unlisted.length && !noOcc.length) return reasons.join('; ');
     return reasons.join('; ') + (loc.po ? '; limit adds up only the permits with a known capacity' : '; 2 per listing bedroom, minimum 4');
   }
 
@@ -774,11 +780,12 @@
     const over = loc.o ?? 0, high = loc.k === 'h', guestsWord = `guest${over === 1 ? '' : 's'}`;
     const status = isGone
       ? `<div class="muted">Not found in the ${esc(snapDate(SNAPS[snapIndex]))} scrape; shown from ${esc(snapDate(SNAPS[snapIndex - 1]))}.</div>`
+      : loc.mo ? `<div class="ok-text">✓ Confirmed compliant</div><div class="muted">${esc(loc.mo)}</div>`
       : over <= 0 ? `<div class="ok-text">✓ Within the ${high ? '' : 'estimated '}limit</div>`
       : high ? `<div class="warning-text">⚠️ High-confidence violation: ${fmt(over)} ${guestsWord} over what its permits allow</div>`
       : `<div class="est-text">Estimated or probable violation: ${fmt(over)} ${guestsWord} over an estimated limit${includeEst() ? '' : ' (not counted unless estimated violations are included)'}</div>`;
     const permits = loc.permits.length ? `
-      <div class="verified-section"><strong>Permits found in listing (${loc.permits.length}):</strong>
+      <div class="verified-section"><strong>${loc.permits.some(p => p.inferred) ? `Permits (${loc.permits.filter(p => !p.inferred).length} quoted in listing, ${loc.permits.filter(p => p.inferred).length} same-building)` : `Permits found in listing (${loc.permits.length})`}:</strong>
         <div class="license-list">${loc.permits.map((p, i) => `
           <div class="license-card"><strong>${esc(p.n || 'N/A')}</strong>${p.area ? ` (${esc(p.area)})` : ''}<br/>
             ${p.addr ? `<strong>Address:</strong> ${esc(p.addr)}${p.unit ? ' Unit ' + esc(p.unit) : ''}<br/>` : ''}
@@ -791,8 +798,8 @@
     const histRows = SNAPS.map((s, i) => {
       const r = h[i];
       return `<tr class="${i === snapIndex ? 'current' : ''}"><td>${esc(snapDate(s))}</td>` +
-        (r ? `<td class="num">${fmt(r.g)}</td><td class="num">${fmt(r.a)}</td><td class="num">${(r.o ?? 0) > 0 ? '+' + fmt(r.o) + (r.k === 'h' ? '' : ' est.') : '–'}</td><td>${esc(r.h)}</td>`
-           : `<td colspan="4" class="muted">not listed</td>`) + '</tr>';
+        (r ? `<td class="num">${fmt(r.b)}</td><td class="num">${fmt(r.g)}</td><td class="num">${fmt(r.a)}</td><td class="num">${(r.o ?? 0) > 0 ? '+' + fmt(r.o) + (r.mo ? ' OK' : r.k === 'h' ? '' : ' est.') : '–'}</td><td>${esc(r.h)}</td>`
+           : `<td colspan="5" class="muted">not listed</td>`) + '</tr>';
     }).join('');
     const limitNote = limitBasis(loc);
     return `<div class="popup-content">
@@ -810,7 +817,7 @@
       ${loc.nd ? `<div class="muted">Map point is ${fmt(loc.nd)} m outside Chatham County; assigned to the nearest jurisdiction.</div>` : ''}
       ${occupancyChart(loc)}
       <div class="history"><strong>Across scrapes:</strong>
-        <table class="mini"><thead><tr><th>Scrape</th><th class="num">Guests</th><th class="num">Limit</th><th class="num">Over</th><th>Host</th></tr></thead><tbody>${histRows}</tbody></table>
+        <table class="mini"><thead><tr><th>Scrape</th><th class="num">Bedrooms</th><th class="num">Guests</th><th class="num">Limit</th><th class="num">Over</th><th>Host</th></tr></thead><tbody>${histRows}</tbody></table>
       </div>
       ${permits}
       <a class="airbnb-link" href="${esc(loc.u)}" target="_blank" rel="noopener">View listing</a>
@@ -821,7 +828,7 @@
   // limit (this scrape). Advertised = slot-1 blue, solid; limit = slot-2 orange, dashed; the area
   // above the limit is a faint critical-red band. Legend + direct labels name everything; every
   // point has a hover tooltip, and the history table below is the table view.
-  const CHART = { guests: '#257de0', limit: '#f47230', over: '#dc3c3d', grid: '#e7e7e7', axis: '#c2c2c2', ink: '#555' };
+  const CHART = { guests: '#257de0', limit: '#f47230', beds: '#00b894', over: '#dc3c3d', grid: '#e7e7e7', axis: '#c2c2c2', ink: '#555' };
   function occupancyChart(loc) {
     const h = history.get(loc.id) || {};
     const pts = SNAPS.map((s, i) => ({ i, label: snapDate(s), r: h[i] })).filter(p => p.r && p.r.g != null);
@@ -847,6 +854,13 @@
       `<line x1="${L}" x2="${W - R}" y1="${y(limit)}" y2="${y(limit)}" stroke="${CHART.limit}" stroke-width="2" stroke-dasharray="5 4"/>` +
       `<text x="${W - R + 8}" y="${y(limit) + 4}" font-size="11" fill="#1f1f1f">${fmt(limit)} ${loc.k === 'h' ? 'legal limit' : 'est. limit'}</text>`;
     const gl = pts.map(p => `${x(p.i)},${y(p.r.g)}`).join(' ');
+    // Bedrooms (slot-3 aqua): listing bedrooms at each scrape, labeled below each point.
+    const bp = pts.filter(p => p.r.b != null);
+    const bedLine = bp.length > 1 ? `<polyline points="${bp.map(p => `${x(p.i)},${y(p.r.b)}`).join(' ')}" fill="none" stroke="${CHART.beds}" stroke-width="2" stroke-linejoin="round"/>` : '';
+    const bedDots = bp.map(p => `<g><circle cx="${x(p.i)}" cy="${y(p.r.b)}" r="10" fill="transparent"/>` +
+      `<rect x="${x(p.i) - 4}" y="${y(p.r.b) - 4}" width="8" height="8" rx="1.5" fill="${CHART.beds}" stroke="#fff" stroke-width="1.5"/>` +
+      `<text x="${x(p.i)}" y="${y(p.r.b) + 16}" text-anchor="${anchor(p.i)}" font-size="10.5" fill="#1f1f1f">${fmt(p.r.b)} bd</text>` +
+      `<title>${esc(p.label)}: ${fmt(p.r.b)} bedrooms</title></g>`).join('');
     const guestLine = pts.length > 1 ? `<polyline points="${gl}" fill="none" stroke="${CHART.guests}" stroke-width="2" stroke-linejoin="round"/>` : '';
     // Each point: value label (with the amount over/under the limit), hover tooltip, larger hit target.
     const dots = pts.map(p => {
@@ -861,6 +875,7 @@
     }).join('');
     const legend = `<div style="display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:#1f1f1f;margin:2px 0 0">
         <span><svg width="18" height="8"><line x1="0" x2="18" y1="4" y2="4" stroke="${CHART.guests}" stroke-width="2"/></svg> Advertised guests</span>
+        <span><svg width="18" height="8"><line x1="0" x2="18" y1="4" y2="4" stroke="${CHART.beds}" stroke-width="2"/><rect x="5" y="0" width="8" height="8" rx="1.5" fill="${CHART.beds}"/></svg> Bedrooms</span>
         ${limit != null ? `<span><svg width="18" height="8"><line x1="0" x2="18" y1="4" y2="4" stroke="${CHART.limit}" stroke-width="2" stroke-dasharray="5 4"/></svg> ${loc.k === 'h' ? 'Legal limit' : 'Estimated limit'}</span>
         <span><svg width="14" height="10"><rect width="14" height="10" fill="${CHART.over}" opacity="0.18"/></svg> Over the limit</span>` : ''}</div>`;
     // The limit can differ between scrapes (different permit matches or bedroom counts): say so.
@@ -871,7 +886,7 @@
       : changed ? 'Advertised guests changed between scrapes' : 'Advertised guests by scrape date (no change)';
     return `<div class="history"><strong>${head}:</strong>${legend}
       <svg width="${W}" height="${H}" role="img" aria-label="Advertised guests across scrapes: ${pts.map(p => `${esc(p.label)} ${fmt(p.r.g)}`).join(', ')}${limit != null ? `; legal limit ${fmt(limit)}` : ''}">
-        ${limitMarks}${grid}${xl}${guestLine}${dots}
+        ${limitMarks}${grid}${xl}${bedLine}${bedDots}${guestLine}${dots}
       </svg>${limitNote}</div>`;
   }
   function showPopup(html, lngLat) {

@@ -106,8 +106,14 @@ def write_municipality_layer():
 
 
 # ---------------------------------------------------------------- permits
+_SAV_INDEX = None
+
+
 def savannah_permit_index():
-    idx = {}
+    global _SAV_INDEX
+    if _SAV_INDEX is not None:
+        return _SAV_INDEX
+    idx = _SAV_INDEX = {}
     if not SAVANNAH_PERMITS.exists():
         print('  Savannah permit list not found; Savannah permits will lack occupancy:', SAVANNAH_PERMITS)
         return idx
@@ -241,8 +247,42 @@ SNAPSHOTS = [
 ]
 
 
-def build_snapshot(sid, label, reader, note):
-    raw, span = reader()
+def same_building_permits(own, guests, allowed, quoted):
+    """Possible combo: permits on the city list at the same street address as a permit the listing quotes, with
+    the same rental agent, that no listing in this scrape quotes. Added in unit order until the advertised guests
+    fit. Listings often leave out some of a combo's permit numbers, so these are a guess, marked inferred."""
+    sav = savannah_permit_index()
+    listed = [sav[p['n'].upper()] for p in own if (p.get('n') or '').upper() in sav]
+    if not listed:
+        return []
+    addrs = {q['addr'] for q in listed if q.get('addr')}
+    agent = lambda q: q.get('_email') or (q.get('agent') or '').strip().lower()
+    agents = {agent(q) for q in listed} - {''}
+    have = {(p.get('n') or '').upper() for p in own}
+    cands = sorted((q for q in sav.values() if q.get('addr') in addrs and q['n'].upper() not in have
+                    and q['n'].upper() not in quoted and agent(q) in agents and permit_capacity(q)[0]),
+                   key=lambda q: (q.get('unit') or '', q['n']))
+    out = []
+    for q in cands:
+        if allowed >= guests:
+            break
+        cap, src = permit_capacity(q)
+        out.append(dict(q, cap=cap, capsrc=src, inferred=True))
+        allowed += cap
+    return out
+
+
+def load_overrides():
+    f = SOURCES / 'manual_overrides.json'
+    return json.loads(f.read_text(encoding='utf-8')).get('listings', {}) if f.exists() else {}
+
+
+def build_snapshot(sid, label, raw, span, note, carried=None):
+    """carried: listing id -> permits quoted in a later scrape's text but not on the city list, added to this
+    scrape's copy of the listing (earlier data kept only permits found on the list)."""
+    carried = carried or {}
+    overrides = load_overrides()
+    quoted = {(p.get('n') or '').upper() for r in raw for p in r['permits']}
     if span is None and sid == '2026-07':
         span = ('2026-07-18', '2026-07-24')   # data assembled in stvr_map between these commits; scrape day not recorded
     records, seen, dropped = [], set(), {'no_id': 0, 'no_coords': 0, 'outside_county': 0, 'excluded': 0, 'duplicate': 0}
@@ -273,15 +313,24 @@ def build_snapshot(sid, label, reader, note):
                     if muni == 'SAVANNAH':
                         sav_occ += cap
             permits.append(p)
+        for extra in carried.get(rid, []):
+            if (extra['n'] or '').upper() not in {(p.get('n') or '').upper() for p in permits}:
+                permits.append(dict(extra, carried=True))
+        guests = r['guests']
+        if muni == 'SAVANNAH' and sav_occ and guests and guests > sav_occ:
+            # quoted elsewhere = quoted by any listing other than this one
+            mine = {(p.get('n') or '').upper() for p in permits}
+            for q in same_building_permits(permits, guests, sav_occ, quoted - mine):
+                permits.append(q)
+                sav_occ += q['cap']
         r['permits'] = permits
         # High confidence: a Savannah listing whose limit is the sum of the max occupancy the city list gives for
         # every permit it quotes. Anything else (no permit, a permit not on the list or without a listed
         # occupancy, or outside the city) uses an estimated limit.
         sav_permits = [p for p in permits if p.get('area') == 'Savannah']
         high = (muni == 'SAVANNAH' and bool(sav_permits) and
-                all(p.get('capsrc') == 'list' and not p.get('unlisted') for p in sav_permits))
+                all(p.get('capsrc') == 'list' and not p.get('unlisted') and not p.get('inferred') for p in sav_permits))
         allowed = allowed_guests(muni, r['bedrooms'], sav_occ)
-        guests = r['guests']
         rec = {'id': rid, 'u': f'https://www.airbnb.com/rooms/{rid}', 'h': r['host'], 'g': guests,
                'b': r['bedrooms'], 'lat': round(r['lat'], 6), 'lon': round(r['lon'], 6), 'm': muni,
                'a': allowed, 'o': (guests - allowed) if guests is not None else None, 't': r['type']}
@@ -290,11 +339,14 @@ def build_snapshot(sid, label, reader, note):
         if r['work']: rec['w'] = r['work']
         if sav_occ: rec['po'] = sav_occ
         if high: rec['k'] = 'h'
+        if rid in overrides:
+            rec['mo'] = overrides[rid]['note']   # confirmed directly with the host; never counted as a violation
+            rec.pop('k', None)
         if r['permits']:
             rec['p'] = [{k: v for k, v in p.items() if v not in ('', None)} for p in r['permits']]
         records.append(rec)
         rec['_permits_private'] = r['permits']   # keeps agent email/phone for company grouping; removed before writing
-    over = sum(1 for x in records if (x['o'] or 0) > 0)
+    over = sum(1 for x in records if (x['o'] or 0) > 0 and not x.get('mo'))
     over_high = sum(1 for x in records if (x['o'] or 0) > 0 and x.get('k') == 'h')
     near = sum(1 for x in records if x.get('nd'))
     meta = {'near_county_kept': near, 'id': sid, 'label': label, 'note': note, 'count': len(records), 'over': over, 'over_high': over_high,
@@ -415,7 +467,17 @@ def build_companies(all_records):
 if __name__ == '__main__':
     DATA.mkdir(exist_ok=True)
     write_municipality_layer()
-    built = [build_snapshot(*s) for s in SNAPSHOTS]
+    raws = {sid: reader() for sid, _, reader, _ in SNAPSHOTS}
+    # Permit numbers a listing quotes that are not on the city list, by listing, from the latest scrape that
+    # records them; carried back to earlier scrapes of the same listing.
+    unlisted = {}
+    for r in raws['2026-12'][0]:
+        rid = room_id(r['url'])
+        u = [{'n': p['n'], 'area': 'Savannah', 'unlisted': True} for p in r['permits'] if p.get('unlisted')]
+        if rid and u:
+            unlisted[rid] = u
+    built = [build_snapshot(sid, label, raws[sid][0], raws[sid][1], note, unlisted if sid == '2026-07' else None)
+             for sid, label, _, note in SNAPSHOTS]
     companies = build_companies([rec for _, recs in built for rec in recs])
     (DATA / 'companies.js').write_text('window.COMPANIES = ' + json.dumps(companies, separators=(',', ':'), ensure_ascii=False) + ';\n',
                                        encoding='utf-8')
