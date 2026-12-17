@@ -228,12 +228,18 @@ def read_december():
         for p in permits:
             unique.setdefault((p.get('n') or '').upper(), p)
         permits = list(unique.values())
+        try:
+            desc = (folder / 'description.txt').read_text(encoding='utf-8', errors='replace')
+        except Exception:
+            desc = ''
+        says_combo = bool(re.search(r'\bcombo', (m.get('title') or '') + ' ' + desc, re.I))
         details = m.get('host_details') or ''
         work = re.search(r'My work:\s*(.+)', details)
         out.append({'url': m.get('url') or '', 'host': m.get('host_name') or '', 'work': work.group(1).strip() if work else '',
                     'guests': num(m.get('occupancy')), 'bedrooms': num(m.get('bedrooms')),
                     'lat': num(m.get('latitude')), 'lon': num(m.get('longitude')),
-                    'type': m.get('rental_type') or '', 'title': m.get('title') or '', 'permits': permits})
+                    'type': m.get('rental_type') or '', 'title': m.get('title') or '', 'permits': permits,
+                    'says_combo': says_combo})
     span = (min(stamps), max(stamps)) if stamps else None
     return out, span
 
@@ -247,29 +253,65 @@ SNAPSHOTS = [
 ]
 
 
-def same_building_permits(own, guests, allowed, quoted):
-    """Possible combo: permits on the city list at the same street address as a permit the listing quotes, with
-    the same rental agent, that no listing in this scrape quotes. Added in unit order until the advertised guests
-    fit. Listings often leave out some of a combo's permit numbers, so these are a guess, marked inferred."""
+STREET_SUFFIX = re.compile(r'\s+(ST|STREET|LN|LANE|AVE|AVENUE|RD|ROAD|DR|DRIVE|BLVD|PL|PLACE|CT|COURT|WAY|TER|TERRACE|ROW|SQ)$')
+
+
+def street_key(addr):
+    """('E BROUGHTON', 530) from '530 E BROUGHTON ST': street name without its suffix, so a lane behind a street
+    (526 E BROUGHTON LN) matches the street (carriage houses), plus the house number."""
+    m = re.match(r'\s*(\d+)\s+(.+?)\s*$', (addr or '').upper())
+    if not m:
+        return None, None
+    return STREET_SUFFIX.sub('', re.sub(r'\s+', ' ', m.group(2))), int(m.group(1))
+
+
+def detect_combo(own, guests, bedrooms, allowed, says_combo=False, max_add=3, near=10):
+    """Detected combo: a listing over the total of the permits it quotes, where the city list has other permits
+    with the same rental agent on the same street (or its lane) within `near` house numbers, and some set of them
+    covers the advertised guests while the total permit bedrooms still fit within the listing's bedrooms. Units
+    of a combo are often also listed on their own, so other listings may quote the same permits. When the
+    listing itself says "combo" (title or description), the bedroom check is skipped: some rooms may be kept
+    out of the combined listing. Returns the smallest such set (then the one whose bedrooms come closest
+    to the listing's), each marked inferred; [] when none fits. Listings often leave some of a combo's permit
+    numbers out of their text."""
+    from itertools import combinations
     sav = savannah_permit_index()
     listed = [sav[p['n'].upper()] for p in own if (p.get('n') or '').upper() in sav]
-    if not listed:
+    if not listed or not bedrooms:
         return []
-    addrs = {q['addr'] for q in listed if q.get('addr')}
-    agent = lambda q: q.get('_email') or (q.get('agent') or '').strip().lower()
-    agents = {agent(q) for q in listed} - {''}
+    have_beds = sum(int(q['beds'] or 0) for q in listed)
+    if any(q.get('beds') is None for q in listed) or (have_beds >= bedrooms and not says_combo):
+        return []
+    def agent(q):   # same rental agent: any of email, business email domain, phone or name in common
+        e = q.get('_email') or ''
+        dom = e.split('@')[-1] if '@' in e else ''
+        keys = {'e:' + e, 'p:' + (q.get('_phone') or ''), 'n:' + (q.get('agent') or '').strip().lower()}
+        if dom and dom not in FREE_MAIL:
+            keys.add('d:' + dom)
+        return {k for k in keys if not k.endswith(':')}
+    agents = set().union(*(agent(q) for q in listed))
+    spots = [street_key(q.get('addr')) for q in listed]
     have = {(p.get('n') or '').upper() for p in own}
-    cands = sorted((q for q in sav.values() if q.get('addr') in addrs and q['n'].upper() not in have
-                    and q['n'].upper() not in quoted and agent(q) in agents and permit_capacity(q)[0]),
-                   key=lambda q: (q.get('unit') or '', q['n']))
-    out = []
-    for q in cands:
-        if allowed >= guests:
-            break
-        cap, src = permit_capacity(q)
-        out.append(dict(q, cap=cap, capsrc=src, inferred=True))
-        allowed += cap
-    return out
+    def nearby(q):
+        st, num = street_key(q.get('addr'))
+        return st and any(st == s2 and abs(num - n2) <= near for s2, n2 in spots if s2)
+    pool = [q for q in sav.values() if q['n'].upper() not in have
+            and agent(q) & agents and q.get('beds') and permit_capacity(q)[0] and nearby(q)]
+    if not pool or len(pool) > 14:
+        return []
+    need_guests, room = guests - allowed, bedrooms - have_beds
+    for k in range(1, max_add + 1):
+        fits = [c for c in combinations(pool, k)
+                if (says_combo or sum(int(q['beds']) for q in c) <= room) and sum(permit_capacity(q)[0] for q in c) >= need_guests]
+        if fits:
+            # Bedrooms closest to the listing's (fewest extra when it says combo), then the fewest extra guests.
+            best = min(fits, key=lambda c: (abs(room - sum(int(q['beds']) for q in c)), sum(permit_capacity(q)[0] for q in c)))
+            out = []
+            for q in best:
+                cap, src = permit_capacity(q)
+                out.append(dict(q, cap=cap, capsrc=src, inferred=True))
+            return out
+    return []
 
 
 def load_overrides():
@@ -277,12 +319,12 @@ def load_overrides():
     return json.loads(f.read_text(encoding='utf-8')).get('listings', {}) if f.exists() else {}
 
 
-def build_snapshot(sid, label, raw, span, note, carried=None):
+def build_snapshot(sid, label, raw, span, note, carried=None, says_combo_ids=frozenset(), later_permits=None):
     """carried: listing id -> permits quoted in a later scrape's text but not on the city list, added to this
     scrape's copy of the listing (earlier data kept only permits found on the list)."""
     carried = carried or {}
+    later_permits = later_permits or {}
     overrides = load_overrides()
-    quoted = {(p.get('n') or '').upper() for r in raw for p in r['permits']}
     if span is None and sid == '2026-07':
         span = ('2026-07-18', '2026-07-24')   # data assembled in stvr_map between these commits; scrape day not recorded
     records, seen, dropped = [], set(), {'no_id': 0, 'no_coords': 0, 'outside_county': 0, 'excluded': 0, 'duplicate': 0}
@@ -304,7 +346,15 @@ def build_snapshot(sid, label, raw, span, note, carried=None):
         # listing" that joins several licensed units gets their combined limit (a one-bedroom permit still
         # counts 4). Other jurisdictions have no occupancy list, so the bedroom rule applies there.
         sav_occ, permits = 0, []
-        for p in r['permits']:
+        src_permits = r['permits']
+        if rid in later_permits and any(p.get('area') == 'Savannah' for p in src_permits):
+            # The later scrape read this listing's permit numbers more reliably: where this scrape matched permits
+            # for the listing, use the later scrape's city-list permits instead (earlier matching missed some and
+            # picked wrong ones). Listings this scrape found no permit for are left as they were.
+            mine = {(p.get('n') or '').upper() for p in src_permits}
+            src_permits = [p for p in src_permits if p.get('area') != 'Savannah'] + [
+                p if (p.get('n') or '').upper() in mine else dict(p, carried=True) for p in later_permits[rid]]
+        for p in src_permits:
             p = dict(p)
             if p.get('area') == 'Savannah':
                 cap, src = permit_capacity(p)
@@ -317,12 +367,13 @@ def build_snapshot(sid, label, raw, span, note, carried=None):
             if (extra['n'] or '').upper() not in {(p.get('n') or '').upper() for p in permits}:
                 permits.append(dict(extra, carried=True))
         guests = r['guests']
+        detected_combo = False
         if muni == 'SAVANNAH' and sav_occ and guests and guests > sav_occ:
-            # quoted elsewhere = quoted by any listing other than this one
-            mine = {(p.get('n') or '').upper() for p in permits}
-            for q in same_building_permits(permits, guests, sav_occ, quoted - mine):
+            combo = detect_combo(permits, guests, r['bedrooms'], sav_occ, r.get('says_combo') or rid in says_combo_ids)
+            for q in combo:
                 permits.append(q)
                 sav_occ += q['cap']
+            detected_combo = bool(combo)
         r['permits'] = permits
         # High confidence: a Savannah listing whose limit is the sum of the max occupancy the city list gives for
         # every permit it quotes. Anything else (no permit, a permit not on the list or without a listed
@@ -339,6 +390,7 @@ def build_snapshot(sid, label, raw, span, note, carried=None):
         if r['work']: rec['w'] = r['work']
         if sav_occ: rec['po'] = sav_occ
         if high: rec['k'] = 'h'
+        if detected_combo: rec['dc'] = True   # within the limit once the inferred combo permits are added
         if rid in overrides:
             rec['mo'] = overrides[rid]['note']   # confirmed directly with the host; never counted as a violation
             rec.pop('k', None)
@@ -476,7 +528,17 @@ if __name__ == '__main__':
         u = [{'n': p['n'], 'area': 'Savannah', 'unlisted': True} for p in r['permits'] if p.get('unlisted')]
         if rid and u:
             unlisted[rid] = u
-    built = [build_snapshot(sid, label, raws[sid][0], raws[sid][1], note, unlisted if sid == '2026-07' else None)
+    # Listings whose December title or description says "combo" (July kept no text).
+    says_combo_ids = frozenset(room_id(r['url']) for r in raws['2026-12'][0] if r.get('says_combo'))
+    # City-list Savannah permits each listing quotes in December, used for its July copy too.
+    later = {}
+    for r in raws['2026-12'][0]:
+        rid = room_id(r['url'])
+        ps = [p for p in r['permits'] if p.get('area') == 'Savannah' and not p.get('unlisted') and p.get('n')]
+        if rid and ps:
+            later[rid] = ps
+    built = [build_snapshot(sid, label, raws[sid][0], raws[sid][1], note, unlisted if sid == '2026-07' else None,
+                            says_combo_ids, later if sid == '2026-07' else None)
              for sid, label, _, note in SNAPSHOTS]
     companies = build_companies([rec for _, recs in built for rec in recs])
     (DATA / 'companies.js').write_text('window.COMPANIES = ' + json.dumps(companies, separators=(',', ':'), ensure_ascii=False) + ';\n',
