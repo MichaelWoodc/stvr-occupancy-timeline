@@ -106,7 +106,10 @@
     .tl-tick b { display: block; color: #fff; font-size: 13px; }
     .tl-tick.first { transform: none; text-align: left; }
     .tl-tick.last { transform: translateX(-100%); text-align: right; }
-    .maplibregl-popup-content { max-height: calc((100vh - 42px - var(--bar-h)) / 2 - 24px); overflow-y: auto; }
+    /* The card's body scrolls, not the card, so the close button stays in the top-right corner. */
+    .maplibregl-popup-content { padding: 12px 6px 12px 12px; }
+    .maplibregl-popup-content .popup-content { max-height: calc((100vh - 42px - var(--bar-h)) / 2 - 48px); overflow-y: auto; padding-right: 26px; }
+    .maplibregl-popup-close-button { z-index: 2; background: #fff; border-radius: 50%; }
     .tl-tick.active b { color: #64b5f6; }
     .tl-options { display: flex; flex-direction: column; gap: 4px; font-size: 13px; flex: none; }
     .tl-options label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
@@ -131,9 +134,10 @@
     .mobile-popup-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75); z-index: 1000;
       justify-content: center; align-items: center; padding: 16px; }
     .mobile-popup-overlay.active { display: flex; }
-    .mobile-popup-card { width: 100%; max-width: 540px; max-height: 85vh; overflow: auto; background: #fff; border-radius: 14px;
-      padding: 18px; position: relative; }
-    .mobile-popup-card .close-button { position: absolute; right: 12px; top: 12px; border: none; background: #fff; width: 40px;
+    .mobile-popup-card { width: 100%; max-width: 540px; max-height: 85vh; overflow: hidden; background: #fff; border-radius: 14px;
+      padding: 18px 8px 18px 18px; position: relative; display: flex; flex-direction: column; }
+    #mobilePopupContent { overflow-y: auto; min-height: 0; padding-right: 44px; }
+    .mobile-popup-card .close-button { position: absolute; z-index: 2; right: 12px; top: 12px; border: none; background: #fff; width: 40px;
       height: 40px; border-radius: 50%; font-size: 24px; cursor: pointer; color: #333; box-shadow: 0 2px 12px rgba(0,0,0,0.12); }
     #loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 50;
       background: rgba(20,20,20,0.85); font-size: 16px; }
@@ -186,6 +190,7 @@
     </div>
     <div class="section-title">Compliance</div>
     <label class="filter-item"><input type="checkbox" id="complianceCheckbox"> Show violations only</label>
+    <label class="filter-item" title="Listings counted as violations at the previous scrape that are within the limit now"><input type="checkbox" id="fixedCheckbox"> Came into compliance since previous scrape</label>
     <label class="filter-item small" title="Listings over a limit estimated from bedrooms: no permit found, a permit not on the city list, or outside the City of Savannah"><input type="checkbox" id="estimatedCheckbox"> Include estimated or probable violations</label>
     <div class="muted" style="margin:-3px 0 6px 26px">Off: only high-confidence violations, where the limit is the guests permitted on every permit the listing quotes, added up.</div>
     <label class="filter-item"><input type="checkbox" id="verifiedLicenseCheckbox"> Permit found in listing</label>
@@ -407,12 +412,22 @@
     const showViolationsOnly = document.getElementById('complianceCheckbox').checked;
     const minOver = Number(document.getElementById('overLimitSlider').value) || 0;
     return {
-      effectiveMin: showViolationsOnly ? Math.max(1, minOver) : (minOver > 0 ? minOver : null),
+      // "Came into compliance" lists listings that are no longer violations, so the over-limit filters step aside.
+      fixedOnly: document.getElementById('fixedCheckbox').checked && snapIndex > 0,
+      effectiveMin: document.getElementById('fixedCheckbox').checked && snapIndex > 0 ? null
+        : showViolationsOnly ? Math.max(1, minOver) : (minOver > 0 ? minOver : null),
       verifiedOnly: document.getElementById('verifiedLicenseCheckbox').checked,
       minLicenseCount: Number(document.getElementById('licenseCountSlider').value) || 1,
       search: document.getElementById('propertySearchInput').value.trim().toLowerCase().replace(/\s+/g, ' '),
       company: document.getElementById('companyOnly').checked ? companyMatcher() : null
     };
+  }
+
+  // Counted as a violation at the previous scrape, present and not counted now.
+  function cameIntoCompliance(loc) {
+    if (snapIndex === 0 || loc.snap !== snapIndex) return false;
+    const prev = history.get(loc.id)?.[snapIndex - 1];
+    return counted(prev) && !counted(loc);
   }
 
   function matchesAdvanced(loc) {
@@ -425,6 +440,7 @@
   function passes(loc, f, ignoreMunicipality) {
     if (!ignoreMunicipality && !activeMunicipalities.has(loc.m)) return false;
     if (f.effectiveMin !== null && (!loc.isOverCapacity || (loc.o ?? 0) < f.effectiveMin)) return false;
+    if (f.fixedOnly && !cameIntoCompliance(loc)) return false;
     if (f.minLicenseCount > 1 && loc.licenseCount < f.minLicenseCount) return false;
     if (f.verifiedOnly && !loc.hasVerifiedLicense) return false;
     if (!matchesAdvanced(loc)) return false;
@@ -625,7 +641,7 @@
   function currentUrl() {
     const p = new URLSearchParams();
     if (SNAPS[snapIndex]) p.set('s', SNAPS[snapIndex].id);
-    [['complianceCheckbox', 'viol'], ['estimatedCheckbox', 'est'], ['verifiedLicenseCheckbox', 'permit'], ['compareToggle', 'cmp'], ['showGone', 'gone']]
+    [['complianceCheckbox', 'viol'], ['fixedCheckbox', 'fixed'], ['estimatedCheckbox', 'est'], ['verifiedLicenseCheckbox', 'permit'], ['compareToggle', 'cmp'], ['showGone', 'gone']]
       .forEach(([id, key]) => { if (checked(id)) p.set(key, '1'); });
     const q = document.getElementById('propertySearchInput').value.trim();
     if (q) p.set('q', q);
@@ -653,7 +669,7 @@
   // Restore controls from the URL. Called once the checkbox lists exist, before the first render.
   function readUrl() {
     const P = URL_IN, list = k => P.get(k).split(LIST_SEP).filter(Boolean);
-    [['complianceCheckbox', 'viol'], ['estimatedCheckbox', 'est'], ['verifiedLicenseCheckbox', 'permit'], ['compareToggle', 'cmp'], ['showGone', 'gone']]
+    [['complianceCheckbox', 'viol'], ['fixedCheckbox', 'fixed'], ['estimatedCheckbox', 'est'], ['verifiedLicenseCheckbox', 'permit'], ['compareToggle', 'cmp'], ['showGone', 'gone']]
       .forEach(([id, key]) => { if (P.has(key)) document.getElementById(id).checked = P.get(key) === '1'; });
     if (P.has('only')) document.getElementById('companyOnly').checked = P.get('only') !== '0';
     if (P.has('agent')) document.getElementById('companyAgent').checked = P.get('agent') !== '0';
@@ -751,7 +767,7 @@
     gone = snapIndex > 0 ? [...history.values()].filter(h => h[snapIndex - 1] && !h[snapIndex]).map(h => prepare(h[snapIndex - 1], snapIndex - 1)) : [];
     spreadCoincident(current); spreadCoincident(gone);
     const disabled = snapIndex === 0;
-    ['compareToggle', 'showGone'].forEach(id => { document.getElementById(id).disabled = disabled; });
+    ['compareToggle', 'showGone', 'fixedCheckbox'].forEach(id => { document.getElementById(id).disabled = disabled; });
     applyFilters();
     updateCompanyPanel();
     renderCompanyChecks();
@@ -841,6 +857,8 @@
       <strong>Bedrooms:</strong> ${fmt(loc.b)}<br/>
       <strong>${high ? 'Legal limit' : 'Estimated limit'}:</strong> ${fmt(loc.a)} <span class="muted">(${esc(limitNote)})</span><br/>
       ${status}
+      ${!isGone && cameIntoCompliance(loc) ? (() => { const pr = history.get(loc.id)[snapIndex - 1];
+        return `<div class="ok-text">↓ Came into compliance: was ${fmt(pr.o)} over (${fmt(pr.g)} guests, limit ${fmt(pr.a)}) at the ${esc(snapDate(SNAPS[snapIndex - 1]))} scrape</div>`; })() : ''}
       ${loc.nd ? `<div class="muted">Map point is ${fmt(loc.nd)} m outside Chatham County; assigned to the nearest jurisdiction.</div>` : ''}
       ${occupancyChart(loc)}
       <div class="history"><strong>Across scrapes:</strong>
@@ -1013,6 +1031,13 @@
 
   // ---------- control wiring ----------
   document.getElementById('estimatedCheckbox').addEventListener('change', () => { renderTicks(); setSnapshot(snapIndex); });
+  document.getElementById('fixedCheckbox').addEventListener('change', e => {
+    if (e.target.checked) document.getElementById('complianceCheckbox').checked = false;
+    applyFilters();
+  });
+  document.getElementById('complianceCheckbox').addEventListener('change', e => {
+    if (e.target.checked) document.getElementById('fixedCheckbox').checked = false;
+  });
   ['complianceCheckbox', 'verifiedLicenseCheckbox', 'compareToggle', 'showGone'].forEach(id =>
     document.getElementById(id).addEventListener('change', applyFilters));
   document.getElementById('propertySearchInput').addEventListener('input', applyFilters);
