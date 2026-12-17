@@ -43,7 +43,11 @@ These are the rules the original map applied:
 - a permit on the list with no guests-permitted number
 - a listing outside the City of Savannah, where there is no occupancy list
 
-- a **detected combo** (green with a yellow ring on the map): a Savannah listing over the total of the permits it quotes, where the city list has other permits with the same rental agent (same email, business email domain, phone or name) on the same street or its lane, within 10 house numbers, and some set of up to 3 of them covers the advertised guests while the total permit bedrooms still fit within the listing's bedrooms. When the listing's own title or description says "combo", the bedroom check is skipped. The added permits are marked on the card as not in the listing text. Units of a combo are often listed on their own as well, so other listings may quote the same permits.
+- a **detected combo** (green with a yellow ring on the map): a Savannah listing over the total of the permits it quotes, where the city list has other permits on the same parcel (any agent), or permits with the same rental agent (same email, business email domain, phone or name) on the same street or its lane, within 10 house numbers, and some set of up to 3 of them covers the advertised guests while the total permit bedrooms still fit within the listing's bedrooms. When the listing's own title or description says "combo", the bedroom check is skipped. When the listing has more bedrooms than its quoted permits but no set covers every advertised guest, the set that fits the bedrooms and allows the most guests is used, and the slider's threshold judges what is left over.
+
+**Possible combo permits.** Cards for Savannah listings with more bedrooms than their quoted permits, or over their total, list other permits on the same parcel or next door (same street or lane, same side, within 4 house numbers), with their bedrooms, guests permitted and rental agent. They are there for you to judge and don't change the limit.
+
+**Permitted parcels.** Parcels holding a permit on the City of Savannah list are drawn with a green fill and outline from zoom 13 (SAGIS parcels downloaded 2026-12-06, matched by APN). Click one to see its permits. A checkbox in the Filters panel turns them off. The added permits are marked on the card as not in the listing text. Units of a combo are often listed on their own as well, so other listings may quote the same permits.
 
 A combo listing whose other permit numbers were not written in the listing, or were not detected, can look over an estimated limit when it is not. That is why those are off by default.
 
@@ -55,10 +59,10 @@ Some Savannah listings combine several units and quote a permit for each ("combo
 
 | Snapshot | Source | Listings | Over the limit (all) | High confidence, any amount over |
 |---|---|---|---|---|
-| Jul 18–24, 2026 | Original map data (`sources/2026-07_stvr_map_f7ecfbf0_locations.js`); assembled in `stvr_map` between these dates, exact scrape day not recorded | 4,038 | 605 | 120 |
-| Dec 5–9, 2026 | Listing-by-listing capture | 4,347 | 594 | 112 |
+| Jul 18–24, 2026 | Original map data (`sources/2026-07_stvr_map_f7ecfbf0_locations.js`); assembled in `stvr_map` between these dates, exact scrape day not recorded | 4,038 | 605 | 116 |
+| Dec 5–9, 2026 | Listing-by-listing capture | 4,347 | 593 | 105 |
 
-The December listing count includes 5 listings whose map point is less than 628 m outside the county line. Airbnb shows only an approximate location, so these are assigned to the nearest jurisdiction and say so in their popup. Points farther outside are dropped. Vernonburg is excluded, as in the original map. With the default threshold of 3 guests over, the map counts 25 high-confidence violations in July and 26 in December.
+The December listing count includes 5 listings whose map point is less than 628 m outside the county line. Airbnb shows only an approximate location, so these are assigned to the nearest jurisdiction and say so in their popup. Points farther outside are dropped. Vernonburg is excluded, as in the original map. With the default threshold of 3 guests over, the map counts 21 high-confidence violations in July and 19 in December.
 
 ## Run it
 
@@ -83,6 +87,7 @@ data/snapshots.js        list of snapshots (generated)
 data/snapshot_*.js       one file per scrape (generated)
 data/municipalities.js   jurisdiction boundaries (generated, simplified)
 sources/manual_overrides.json  listings confirmed compliant by contact with the host
+data/parcels.js          parcels with a Savannah permit (generated from SAGIS parcels)
 data/companies.js        company groups: id, name, other names (generated; no contact details)
 sources/                 July 2026 map data and the municipality boundary file
 ```

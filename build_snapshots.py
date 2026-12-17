@@ -34,6 +34,8 @@ SOURCES = HERE / 'sources'
 DECEMBER_LISTINGS = Path(r'U:\airbnb_listing_results')
 SAVANNAH_PERMITS = Path(r'C:\Users\Admin\chatham_county_municipality_STVR_comparisons'
                         r'\city_of_savannah\normalized_addresses\savannah_2026-12-06_normalized.csv')
+# SAGIS parcel polygons (Chatham County), downloaded 2026-12-06; matched to permits by APN = PIN without spaces.
+SAGIS_PARCELS = Path(r'C:\Users\Admin\chatham_county_municipality_STVR_comparisons\sagis_parcels\2026-12-06_14-15-43_154934')
 
 EXCLUDED = {'VERNONBURG'}
 
@@ -88,6 +90,67 @@ def municipality(lat, lon):
     return (name, round(dist)) if dist <= NEAR_COUNTY_METERS else (None, round(dist))
 
 
+def _round_coords(c, nd=6):
+    return [_round_coords(x, nd) for x in c] if isinstance(c[0], (list, tuple)) else [round(c[0], nd), round(c[1], nd)]
+
+
+def write_parcel_layer():
+    """data/parcels.js: outline of every parcel holding a permit on the City of Savannah list, with its permits."""
+    sav = savannah_permit_index()
+    by_apn = {}
+    for q in sav.values():
+        if q.get('_apn'):
+            by_apn.setdefault(q['_apn'], []).append(q)
+    feats = []
+    if SAGIS_PARCELS.exists():
+        for f in sorted(SAGIS_PARCELS.glob('parcels_*.geojson')):
+            for ft in json.loads(f.read_text(encoding='utf-8'))['features']:
+                apn = (ft['properties'].get('PIN') or '').replace(' ', '')
+                if apn not in by_apn or not ft.get('geometry'):
+                    continue
+                g = shape(ft['geometry']).simplify(0.000005, preserve_topology=True).__geo_interface__
+                ps = sorted(by_apn[apn], key=lambda q: (q.get('unit') or '', q['n']))
+                feats.append({'type': 'Feature', 'properties': {
+                    'apn': apn, 'addr': ft['properties'].get('PropAddress_Full') or '',
+                    'permits': [{'n': q['n'], 'unit': q.get('unit') or '', 'beds': q.get('beds'), 'occ': q.get('occ'),
+                                 'agent': q.get('agent') or ''} for q in ps]},
+                    'geometry': {'type': g['type'], 'coordinates': _round_coords(json.loads(json.dumps(g['coordinates'])))}})
+    else:
+        print('  SAGIS parcels not found; no parcel layer:', SAGIS_PARCELS)
+    (DATA / 'parcels.js').write_text('window.PARCELS = ' + json.dumps({'type': 'FeatureCollection', 'features': feats},
+                                     separators=(',', ':'), ensure_ascii=False) + ';\n', encoding='utf-8')
+    print(f'  parcels with Savannah permits: {len(feats)} of {len(by_apn)} permit parcels')
+
+
+def possible_combo_permits(own, max_n=8):
+    """Permits that could belong to the same combo as the permits a listing quotes: other permits on the same
+    parcel, or next door (same street or its lane, same side, within 4 house numbers). Shown on the card so the
+    reader can judge; they do not change the limit."""
+    sav = savannah_permit_index()
+    listed = [sav[p['n'].upper()] for p in own if (p.get('n') or '').upper() in sav]
+    if not listed:
+        return []
+    have = {(p.get('n') or '').upper() for p in own}
+    parcels = {q.get('_apn') for q in listed} - {'', None}
+    spots = [street_key(q.get('addr')) for q in listed]
+    out = []
+    for q in sav.values():
+        if q['n'].upper() in have:
+            continue
+        why = None
+        if q.get('_apn') in parcels:
+            why = 'same parcel'
+        else:
+            st, num = street_key(q.get('addr'))
+            if st and any(st == s2 and num != n2 and (num - n2) % 2 == 0 and abs(num - n2) <= 4 for s2, n2 in spots if s2):
+                why = 'next door'
+        if why:
+            out.append({'n': q['n'], 'addr': q.get('addr') or '', 'unit': q.get('unit') or '', 'beds': q.get('beds'),
+                        'occ': q.get('occ'), 'agent': q.get('agent') or '', 'why': why})
+    out.sort(key=lambda c: (c['why'] != 'same parcel', c['addr'], c['unit']))
+    return out[:max_n]
+
+
 def write_municipality_layer():
     """Small, rounded copy of the boundaries as a script (works from file:// too)."""
     def rnd(c):
@@ -130,6 +193,7 @@ def savannah_permit_index():
                 '_phone': re.sub(r'\D', '', r.get('Rental Agent Phone') or '')[-10:],
                 'owner': r.get('Owner Occupied vs Non-Owner Occupied') or '',
                 'hist': r.get('Historic District') or '',
+                '_apn': (r.get('APN') or '').strip(),
                 'area': 'Savannah',
             }
     return idx
@@ -295,8 +359,10 @@ def detect_combo(own, guests, bedrooms, allowed, says_combo=False, max_add=3, ne
     def nearby(q):
         st, num = street_key(q.get('addr'))
         return st and any(st == s2 and abs(num - n2) <= near for s2, n2 in spots if s2)
-    pool = [q for q in sav.values() if q['n'].upper() not in have
-            and agent(q) & agents and q.get('beds') and permit_capacity(q)[0] and nearby(q)]
+    parcels = {q.get('_apn') for q in listed} - {'', None}
+    # Same parcel (APN) as a quoted permit, whoever the agent; or nearby with the same rental agent.
+    pool = [q for q in sav.values() if q['n'].upper() not in have and q.get('beds') and permit_capacity(q)[0]
+            and (q.get('_apn') in parcels or (agent(q) & agents and nearby(q)))]
     if not pool or len(pool) > 14:
         return []
     need_guests, room = guests - allowed, bedrooms - have_beds
@@ -311,6 +377,14 @@ def detect_combo(own, guests, bedrooms, allowed, says_combo=False, max_add=3, ne
                 cap, src = permit_capacity(q)
                 out.append(dict(q, cap=cap, capsrc=src, inferred=True))
             return out
+    # No set covers every advertised guest. When the listing has more bedrooms than its quoted permits, the
+    # bedroom gap still points to a combo: use the set that fits the bedrooms and allows the most guests, and
+    # let the slider's threshold judge what is left over.
+    if room > 0 and not says_combo:
+        sets = [c for k in range(1, max_add + 1) for c in combinations(pool, k) if sum(int(q['beds']) for q in c) <= room]
+        if sets:
+            best = max(sets, key=lambda c: (sum(permit_capacity(q)[0] for q in c), -len(c)))
+            return [dict(q, cap=permit_capacity(q)[0], capsrc=permit_capacity(q)[1], inferred=True) for q in best]
     return []
 
 
@@ -391,6 +465,13 @@ def build_snapshot(sid, label, raw, span, note, carried=None, says_combo_ids=fro
         if sav_occ: rec['po'] = sav_occ
         if high: rec['k'] = 'h'
         if detected_combo: rec['dc'] = True   # within the limit once the inferred combo permits are added
+        # Possible combo: more bedrooms than its quoted permits, or over their total. List candidate permits.
+        quoted_beds = sum(int(p.get('beds') or 0) for p in permits if p.get('area') == 'Savannah' and not p.get('inferred'))
+        if muni == 'SAVANNAH' and sav_occ and ((r['bedrooms'] or 0) > quoted_beds or (rec['o'] or 0) > 0):
+            pc = possible_combo_permits([p for p in permits if not p.get('inferred')])
+            pc = [c for c in pc if c['n'] not in {p.get('n') for p in permits}]
+            if pc:
+                rec['pc'] = pc
         if rid in overrides:
             rec['mo'] = overrides[rid]['note']   # confirmed directly with the host; never counted as a violation
             rec.pop('k', None)
@@ -519,6 +600,7 @@ def build_companies(all_records):
 if __name__ == '__main__':
     DATA.mkdir(exist_ok=True)
     write_municipality_layer()
+    write_parcel_layer()
     raws = {sid: reader() for sid, _, reader, _ in SNAPSHOTS}
     # Permit numbers a listing quotes that are not on the city list, by listing, from the latest scrape that
     # records them; carried back to earlier scrapes of the same listing.

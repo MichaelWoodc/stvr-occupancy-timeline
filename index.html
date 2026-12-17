@@ -202,6 +202,7 @@
     <label class="filter-item small" title="Listings over a limit estimated from bedrooms: no permit found, a permit not on the city list, or outside the City of Savannah"><input type="checkbox" id="estimatedCheckbox"> Include estimated or probable violations</label>
     <div class="muted" style="margin:-3px 0 6px 26px">Off: only high-confidence violations, where the limit is the guests permitted on every permit the listing quotes, added up.</div>
     <label class="filter-item"><input type="checkbox" id="verifiedLicenseCheckbox"> Permit found in listing</label>
+    <label class="filter-item small"><input type="checkbox" id="parcelsToggle" checked> Show parcels with a Savannah STVR permit (green)</label>
 
     <div class="section-title">Search</div>
     <input id="propertySearchInput" class="text-input" type="search" placeholder="Host, permit number, address, title">
@@ -264,6 +265,7 @@
   <script src="data/snapshots.js"></script>
   <script src="data/municipalities.js"></script>
   <script src="data/companies.js"></script>
+  <script src="data/parcels.js"></script>
   <script>
   'use strict';
   // ======================================================================
@@ -664,6 +666,7 @@
     if (card) p.set('card', card);
     [['complianceCheckbox', 'viol'], ['fixedCheckbox', 'fixed'], ['estimatedCheckbox', 'est'], ['verifiedLicenseCheckbox', 'permit'], ['compareToggle', 'cmp'], ['showGone', 'gone']]
       .forEach(([id, key]) => { if (checked(id)) p.set(key, '1'); });
+    if (!checked('parcelsToggle')) p.set('parcels', '0');
     const q = document.getElementById('propertySearchInput').value.trim();
     if (q) p.set('q', q);
     if (activeMunicipalities.size !== municipalityNames.length) p.set('mun', [...activeMunicipalities].join(LIST_SEP));
@@ -692,6 +695,7 @@
     const P = URL_IN, list = k => P.get(k).split(LIST_SEP).filter(Boolean);
     [['complianceCheckbox', 'viol'], ['fixedCheckbox', 'fixed'], ['estimatedCheckbox', 'est'], ['verifiedLicenseCheckbox', 'permit'], ['compareToggle', 'cmp'], ['showGone', 'gone']]
       .forEach(([id, key]) => { if (P.has(key)) document.getElementById(id).checked = P.get(key) === '1'; });
+    if (P.has('parcels')) document.getElementById('parcelsToggle').checked = P.get('parcels') !== '0';
     if (P.has('only')) document.getElementById('companyOnly').checked = P.get('only') !== '0';
     if (P.has('agent')) document.getElementById('companyAgent').checked = P.get('agent') !== '0';
     if (P.has('q')) document.getElementById('propertySearchInput').value = P.get('q');
@@ -826,6 +830,8 @@
       row('#fff', RING.added, 'Blue ring: new since previous scrape');
     if (document.getElementById('fixedCheckbox').checked && snapIndex > 0)
       html += `<div class="row"><span class="dot" style="background:${COLORS.critical}"></span><b style="font-size:18px;line-height:1">→</b><span class="dot" style="background:${COLORS.good}"></span>Came into compliance: guests over then → now (− = under)</div>`;
+    if (document.getElementById('parcelsToggle').checked)
+      html += `<div class="row"><span style="display:inline-block;width:14px;height:11px;background:rgba(10,172,35,0.35);border:2px solid #06701a;flex:none"></span>Parcel with a Savannah STVR permit (zoom in)</div>`;
     if (document.getElementById('showGone').checked && snapIndex > 0) html += row('transparent', COLORS.neutral, 'Hollow: gone since previous scrape');
     document.getElementById('legend').innerHTML = html;
   }
@@ -853,7 +859,7 @@
     if (!sav.length) return 'no Savannah permit found in the listing; 2 per listing bedroom, minimum 4';
     const reasons = [];
     const inferred = sav.filter(p => p.inferred).map(p => p.n);
-    if (inferred.length) reasons.push(`detected combo: adds ${inferred.join(', ')}, nearby with the same rental agent but not in the listing text`);
+    if (inferred.length) reasons.push(`detected combo: adds ${inferred.join(', ')}, on the same parcel or nearby with the same rental agent, not in the listing text`);
     const unlisted = sav.filter(p => p.unlisted).map(p => p.n);
     const noOcc = sav.filter(p => !p.unlisted && !p.inferred && p.capsrc !== 'list').map(p => p.n);
     if (unlisted.length) reasons.push(`${unlisted.join(', ')} ${unlisted.length > 1 ? 'are' : 'is'} not on the city permit list`);
@@ -870,7 +876,6 @@
     const status = isGone
       ? `<div class="muted">Not found in the ${esc(snapDate(SNAPS[snapIndex]))} scrape; shown from ${esc(snapDate(SNAPS[snapIndex - 1]))}.</div>`
       : loc.mo ? `<div class="ok-text">${MV.down}Confirmed compliant</div><div class="muted">${esc(loc.mo)}</div>`
-      : loc.dc ? `<div class="combo-text">Detected combo: not all of its permits are in the listing description. Adding the permit${loc.permits.filter(p => p.inferred).length > 1 ? 's' : ''} marked below covers the ${fmt(loc.g)} guests advertised.</div>`
       : over < 0 ? `<div class="ok-text">${MV.down}Within the ${high ? '' : 'estimated '}limit (${fmt(-over)} under)</div>`
       : over === 0 ? `<div class="ok-text">${MV.flat}At the ${high ? '' : 'estimated '}limit</div>`
       : over < minOver() ? `<div class="ok-text">${MV.flatUp}${fmt(over)} over, below the ${minOver()}-guest threshold (not counted)</div>`
@@ -905,6 +910,7 @@
       <strong>Bedrooms:</strong> ${fmt(loc.b)}<br/>
       <strong>${high ? 'Legal limit' : loc.dc ? 'Limit with detected combo' : 'Estimated limit'}:</strong> ${fmt(loc.a)} <span class="muted">(${esc(limitNote)})</span><br/>
       ${status}
+      ${loc.dc ? `<div class="combo-text">Detected combo: not all of its permits are in the listing description. With the permit${loc.permits.filter(p => p.inferred).length > 1 ? 's' : ''} marked below added, the limit is ${fmt(loc.a)}${over > 0 ? `, ${fmt(over)} short of the ${fmt(loc.g)} guests advertised` : `, enough for the ${fmt(loc.g)} guests advertised`}.</div>` : ''}
       ${!isGone && cameIntoCompliance(loc) ? (() => { const pr = history.get(loc.id)[snapIndex - 1];
         return `<div class="ok-text">${MV.down}Came into compliance: was ${fmt(pr.o)} over (${fmt(pr.g)} guests, limit ${fmt(pr.a)}) at the ${esc(snapDate(SNAPS[snapIndex - 1]))} scrape</div>`; })() : ''}
       ${loc.nd ? `<div class="muted">Map point is ${fmt(loc.nd)} m outside Chatham County; assigned to the nearest jurisdiction.</div>` : ''}
@@ -913,6 +919,12 @@
         <table class="mini"><thead><tr><th>Scrape</th><th class="num">Bedrooms</th><th class="num">Guests</th><th class="num">Limit</th><th class="num">Over</th><th>Host</th></tr></thead><tbody>${histRows}</tbody></table>
       </div>
       ${permits}
+      ${(loc.pc || []).length ? `<div class="verified-section"><strong>Possible combo permits, not in the listing (${loc.pc.length}):</strong>
+        <div class="muted">Other permits on the same parcel or next door. Some listings combine two places side by side.</div>
+        <div class="license-list">${loc.pc.map(c => `<div class="license-card"><strong>${esc(c.n)}</strong> <span class="muted">(${esc(c.why)})</span><br/>
+          <strong>Address:</strong> ${esc(c.addr)}${c.unit ? ' Unit ' + esc(c.unit) : ''}<br/>
+          <strong>Bedrooms:</strong> ${c.beds != null ? fmt(c.beds) : 'not listed'} · <strong>Guests permitted:</strong> ${c.occ ? fmt(c.occ) : 'not listed'}
+          ${c.agent ? `<br/><strong>Rental agent:</strong> ${esc(c.agent)}` : ''}</div>`).join('')}</div></div>` : ''}
       <a class="airbnb-link" href="${esc(loc.u)}" target="_blank" rel="noopener">View listing</a>
       <button class="share-card" type="button" data-id="${esc(loc.id)}">Share this card</button>
       <div class="muted share-card-msg" role="status" aria-live="polite"></div>
@@ -1044,6 +1056,24 @@
         paint: { 'fill-color': ['get', '_color'], 'fill-opacity': 0.30 } });
       map.addLayer({ id: 'municipality-outline', type: 'line', source: 'municipalities',
         paint: { 'line-color': ['get', '_color'], 'line-width': 3, 'line-opacity': 0.9 } });
+      // Parcels holding a permit on the City of Savannah STVR list: green fill with an outline.
+      map.addSource('parcels', { type: 'geojson', data: window.PARCELS || { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'parcels-fill', type: 'fill', source: 'parcels', minzoom: 13,
+        paint: { 'fill-color': COLORS.good, 'fill-opacity': 0.28 } });
+      map.addLayer({ id: 'parcels-line', type: 'line', source: 'parcels', minzoom: 13,
+        paint: { 'line-color': '#06701a', 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 0.6, 17, 2] } });
+      setParcelsVisible();
+      map.on('click', 'parcels-fill', e => {
+        // A click on a listing circle opens that listing instead.
+        if (map.queryRenderedFeatures(e.point, { layers: ['strv-circles', 'fixed-prev', 'fixed-now', 'gone-circles', 'clusters'] }).length) return;
+        const pr = e.features[0].properties;
+        const ps = typeof pr.permits === 'string' ? JSON.parse(pr.permits) : pr.permits;
+        showPopup(`<div class="popup-content"><div class="popup-title">${esc(pr.addr || 'Parcel')}</div>
+          <div class="muted">Parcel ${esc(pr.apn)}: ${ps.length} City of Savannah STVR permit${ps.length > 1 ? 's' : ''}</div>
+          <div class="license-list">${ps.map(q => `<div class="license-card"><strong>${esc(q.n)}</strong>${q.unit ? ' · Unit ' + esc(q.unit) : ''}<br/>
+            <strong>Bedrooms:</strong> ${q.beds != null ? fmt(q.beds) : 'not listed'} · <strong>Guests permitted:</strong> ${q.occ ? fmt(q.occ) : 'not listed'}
+            ${q.agent ? `<br/><strong>Rental agent:</strong> ${esc(q.agent)}` : ''}</div>`).join('')}</div></div>`, e.lngLat);
+      });
 
       map.addSource('gone', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       map.addLayer({ id: 'gone-circles', type: 'circle', source: 'gone',
@@ -1117,6 +1147,11 @@
   document.getElementById('complianceCheckbox').addEventListener('change', e => {
     if (e.target.checked) document.getElementById('fixedCheckbox').checked = false;
   });
+  function setParcelsVisible() {
+    const v = document.getElementById('parcelsToggle').checked ? 'visible' : 'none';
+    ['parcels-fill', 'parcels-line'].forEach(id => map && map.getLayer(id) && map.setLayoutProperty(id, 'visibility', v));
+  }
+  document.getElementById('parcelsToggle').addEventListener('change', () => { setParcelsVisible(); renderLegend(); writeUrl(); });
   ['complianceCheckbox', 'verifiedLicenseCheckbox', 'compareToggle', 'showGone'].forEach(id =>
     document.getElementById(id).addEventListener('change', applyFilters));
   document.getElementById('propertySearchInput').addEventListener('input', applyFilters);
