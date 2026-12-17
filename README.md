@@ -6,9 +6,9 @@ It is built on the original July 2026 compliance map (`MichaelWoodc/stvr_map`, c
 
 ## What it shows
 
-- **The map.** Each dot is a listing: red is over the limit, with the number of guests over shown on the dot; green is within it. Clusters show how many listings they hold and how many of those are over.
-- **Timeline (bottom).** Pick a scrape by dragging the slider, clicking a date, or pressing ▶ to step through them. Two options apply from the second scrape on:
-  - *Color by change since previous scrape:* red means the listing now advertises more guests, or is new and over the limit; green means it advertises fewer; gray means no change. A blue ring marks a new listing.
+- **The map.** Each dot is a listing: a red circle is over the limit, with the number of guests over shown on it; green is within it. Clusters show how many listings they hold and how many of those are over.
+- **Timeline (bottom).** The slider shows each scrape's dates and opens on the earliest. Drag it, click a date, or press ▶ to step through them. Two options apply from the second scrape on:
+  - *Ring listings that changed since previous scrape:* a dark red ring means the listing now advertises more guests, dark green means fewer, and blue means it is new. The fill keeps showing red (with the number over) or green.
   - *Show listings gone since previous scrape:* hollow gray circles.
 - **Company focus (right).** Type a company or host name; the box is preset to Southern Belle. It shows:
   - the company's listings, how many are over the limit and the total extra guests at the selected scrape, with the change since the previous scrape
@@ -16,7 +16,7 @@ It is built on the original July 2026 compliance map (`MichaelWoodc/stvr_map`, c
   - counts of the company's listings that advertised more or fewer guests, became newly over, stopped being over, appeared or disappeared since the previous scrape
 
   Matching covers the Airbnb host name and, unless you turn it off, the host's "My work" line and the rental agent on Savannah permits. "Most listings over the limit" ranks hosts at the selected scrape; click one to focus on it.
-- **Popups.** Click a dot to see the listing's advertised guests, bedrooms, legal limit and how the limit was set, any permits quoted in the listing, a table of the listing across all scrapes and, when its advertised guests changed, a line plot of advertised guests against the legal limit.
+- **Popups.** Click a dot to see the listing's advertised guests, bedrooms, legal limit and how the limit was set; a line plot of advertised guests and the legal limit by scrape date; a table of the listing across all scrapes; and any permits quoted in the listing.
 - **Filters (left).** These carry over from the original map: violations only, permit found in the listing, text search, municipalities (Savannah included), minimum guests over, minimum permit count, permit type and rental type.
 
 ## Occupancy rules used
@@ -34,8 +34,8 @@ These are the rules the original map applied:
 
 | Snapshot | Source | Listings | Over the limit |
 |---|---|---|---|
-| July 2026 | Original map data (`sources/2026-07_stvr_map_f7ecfbf0_locations.js`) | 4,038 | 650 |
-| December 2026 | Listing-by-listing capture, 8–12 Dec 2026 | 4,347 | 747 |
+| Jul 18–24, 2026 | Original map data (`sources/2026-07_stvr_map_f7ecfbf0_locations.js`); assembled in `stvr_map` between these dates, exact scrape day not recorded | 4,038 | 650 |
+| Dec 5–9, 2026 | Listing-by-listing capture | 4,347 | 747 |
 
 The December listing count includes 5 listings whose map point is less than 628 m outside the county line. Airbnb shows only an approximate location, so these are assigned to the nearest jurisdiction and say so in their popup. Points farther outside are dropped. Vernonburg is excluded, as in the original map.
 

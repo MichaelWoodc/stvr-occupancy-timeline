@@ -198,6 +198,8 @@ SNAPSHOTS = [
 
 def build_snapshot(sid, label, reader, note):
     raw, span = reader()
+    if span is None and sid == '2026-07':
+        span = ('2026-07-18', '2026-07-24')   # data assembled in stvr_map between these commits; scrape day not recorded
     records, seen, dropped = [], set(), {'no_id': 0, 'no_coords': 0, 'outside_county': 0, 'excluded': 0, 'duplicate': 0}
     for r in raw:
         rid = room_id(r['url'])
