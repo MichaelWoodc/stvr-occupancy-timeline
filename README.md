@@ -43,7 +43,7 @@ These are the rules the original map applied:
 - a permit on the list with no guests-permitted number
 - a listing outside the City of Savannah, where there is no occupancy list
 
-- a **detected combo** (green with a yellow ring on the map): a Savannah listing over the total of the permits it quotes, where the city list has other permits on the same parcel (any agent), or permits with the same rental agent (same email, business email domain, phone or name) on the same street or its lane, within 10 house numbers, and some set of up to 3 of them covers the advertised guests while the total permit bedrooms still fit within the listing's bedrooms. When the listing's own title or description says "combo", the bedroom check is skipped. When the listing has more bedrooms than its quoted permits but no set covers every advertised guest, the set that fits the bedrooms and allows the most guests is used, and the slider's threshold judges what is left over.
+- a **detected combo** (green with a yellow ring on the map): a Savannah listing over the total of the permits it quotes, where the city list has other permits on the same parcel (any agent), or permits with the same rental agent (same email, business email domain, phone or name) on the same street or its lane, within 10 house numbers, and some set of up to 3 of them covers the advertised guests while the total permit bedrooms still fit within the listing's bedrooms. When the listing shows more bedrooms than its quoted permits and the same rental agent holds a permit on the same parcel or on a parcel that touches it (two buildings side by side), those permits count even if their bedrooms add up to more than the listing shows. When the listing's own title or description says "combo", the bedroom check is skipped. When the listing has more bedrooms than its quoted permits but no set covers every advertised guest, the set that fits the bedrooms and allows the most guests is used, and the slider's threshold judges what is left over.
 
 **Possible combo permits.** Cards for Savannah listings with more bedrooms than their quoted permits, or over their total, list other permits on the same parcel or next door (same street or lane, same side, within 4 house numbers), with their bedrooms, guests permitted and rental agent. They are there for you to judge and don't change the limit.
 
@@ -59,10 +59,10 @@ Some Savannah listings combine several units and quote a permit for each ("combo
 
 | Snapshot | Source | Listings | Over the limit (all) | High confidence, any amount over |
 |---|---|---|---|---|
-| Jul 18–24, 2026 | Original map data (`sources/2026-07_stvr_map_f7ecfbf0_locations.js`); assembled in `stvr_map` between these dates, exact scrape day not recorded | 4,038 | 605 | 116 |
-| Dec 5–9, 2026 | Listing-by-listing capture | 4,347 | 593 | 105 |
+| Jul 18–24, 2026 | Original map data (`sources/2026-07_stvr_map_f7ecfbf0_locations.js`); assembled in `stvr_map` between these dates, exact scrape day not recorded | 4,038 | 592 | 104 |
+| Dec 5–9, 2026 | Listing-by-listing capture | 4,347 | 581 | 95 |
 
-The December listing count includes 5 listings whose map point is less than 628 m outside the county line. Airbnb shows only an approximate location, so these are assigned to the nearest jurisdiction and say so in their popup. Points farther outside are dropped. Vernonburg is excluded, as in the original map. With the default threshold of 3 guests over, the map counts 21 high-confidence violations in July and 19 in December.
+The December listing count includes 5 listings whose map point is less than 628 m outside the county line. Airbnb shows only an approximate location, so these are assigned to the nearest jurisdiction and say so in their popup. Points farther outside are dropped. Vernonburg is excluded, as in the original map. With the default threshold of 3 guests over, the map counts 17 high-confidence violations in July and 16 in December.
 
 ## Run it
 

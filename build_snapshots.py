@@ -94,21 +94,27 @@ def _round_coords(c, nd=6):
     return [_round_coords(x, nd) for x in c] if isinstance(c[0], (list, tuple)) else [round(c[0], nd), round(c[1], nd)]
 
 
+PARCEL_NEIGHBORS = {}   # permit parcel APN -> APNs of permit parcels touching it (filled by write_parcel_layer)
+
+
 def write_parcel_layer():
-    """data/parcels.js: outline of every parcel holding a permit on the City of Savannah list, with its permits."""
+    """data/parcels.js: outline of every parcel holding a permit on the City of Savannah list, with its permits.
+    Also fills PARCEL_NEIGHBORS: permit parcels that touch each other (within 1 m, to allow for slivers)."""
     sav = savannah_permit_index()
     by_apn = {}
     for q in sav.values():
         if q.get('_apn'):
             by_apn.setdefault(q['_apn'], []).append(q)
-    feats = []
+    feats, shapes = [], {}
     if SAGIS_PARCELS.exists():
         for f in sorted(SAGIS_PARCELS.glob('parcels_*.geojson')):
             for ft in json.loads(f.read_text(encoding='utf-8'))['features']:
                 apn = (ft['properties'].get('PIN') or '').replace(' ', '')
                 if apn not in by_apn or not ft.get('geometry'):
                     continue
-                g = shape(ft['geometry']).simplify(0.000005, preserve_topology=True).__geo_interface__
+                shp = shape(ft['geometry'])
+                shapes[apn] = shp
+                g = shp.simplify(0.000005, preserve_topology=True).__geo_interface__
                 ps = sorted(by_apn[apn], key=lambda q: (q.get('unit') or '', q['n']))
                 feats.append({'type': 'Feature', 'properties': {
                     'apn': apn, 'addr': ft['properties'].get('PropAddress_Full') or '',
@@ -117,6 +123,12 @@ def write_parcel_layer():
                     'geometry': {'type': g['type'], 'coordinates': _round_coords(json.loads(json.dumps(g['coordinates'])))}})
     else:
         print('  SAGIS parcels not found; no parcel layer:', SAGIS_PARCELS)
+    from shapely.strtree import STRtree
+    apns = list(shapes)
+    tree = STRtree([shapes[a] for a in apns])
+    for i, a in enumerate(apns):
+        near = tree.query(shapes[a].buffer(0.00001))
+        PARCEL_NEIGHBORS[a] = {apns[j] for j in near if j != i and shapes[apns[j]].distance(shapes[a]) < 0.00001}
     (DATA / 'parcels.js').write_text('window.PARCELS = ' + json.dumps({'type': 'FeatureCollection', 'features': feats},
                                      separators=(',', ':'), ensure_ascii=False) + ';\n', encoding='utf-8')
     print(f'  parcels with Savannah permits: {len(feats)} of {len(by_apn)} permit parcels')
@@ -360,9 +372,12 @@ def detect_combo(own, guests, bedrooms, allowed, says_combo=False, max_add=3, ne
         st, num = street_key(q.get('addr'))
         return st and any(st == s2 and abs(num - n2) <= near for s2, n2 in spots if s2)
     parcels = {q.get('_apn') for q in listed} - {'', None}
+    touching = set().union(*(PARCEL_NEIGHBORS.get(a, set()) for a in parcels)) - parcels if parcels else set()
     # Same parcel (APN) as a quoted permit, whoever the agent; or nearby with the same rental agent.
     pool = [q for q in sav.values() if q['n'].upper() not in have and q.get('beds') and permit_capacity(q)[0]
             and (q.get('_apn') in parcels or (agent(q) & agents and nearby(q)))]
+    # Strong combo evidence: same parcel with the same agent, or a parcel that touches it with the same agent.
+    strong = [q for q in pool if agent(q) & agents and (q.get('_apn') in parcels or q.get('_apn') in touching)]
     if not pool or len(pool) > 14:
         return []
     need_guests, room = guests - allowed, bedrooms - have_beds
@@ -377,6 +392,13 @@ def detect_combo(own, guests, bedrooms, allowed, says_combo=False, max_add=3, ne
                 cap, src = permit_capacity(q)
                 out.append(dict(q, cap=cap, capsrc=src, inferred=True))
             return out
+    # The listing shows more bedrooms than its quoted permits, and the same rental agent holds a permit on the same
+    # parcel or a touching one: a combo even when the permit bedrooms add up to more than the listing shows. Smallest set that covers the advertised guests.
+    for k in range(1, max_add + 1):
+        fits = [c for c in combinations(strong, k) if sum(permit_capacity(q)[0] for q in c) >= need_guests]
+        if fits:
+            best = min(fits, key=lambda c: (sum(int(q['beds']) for q in c), sum(permit_capacity(q)[0] for q in c)))
+            return [dict(q, cap=permit_capacity(q)[0], capsrc=permit_capacity(q)[1], inferred=True) for q in best]
     # No set covers every advertised guest. When the listing has more bedrooms than its quoted permits, the
     # bedroom gap still points to a combo: use the set that fits the bedrooms and allows the most guests, and
     # let the slider's threshold judge what is left over.
