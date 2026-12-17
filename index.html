@@ -376,6 +376,15 @@
     }));
   }
 
+  // "Came into compliance" view: each such listing is drawn as a pair, red with the guests over at the previous
+  // scrape -> green with the guests over now (0, or negative = that many under the limit).
+  const signedNum = n => n < 0 ? '−' + fmt(-n) : fmt(n);
+  function fixedPair(loc, isGone) {
+    if (isGone || !(document.getElementById('fixedCheckbox').checked && snapIndex > 0) || !cameIntoCompliance(loc)) return { fx: false };
+    const prev = history.get(loc.id)[snapIndex - 1];
+    return { fx: true, prevLabel: fmt(prev.o), nowLabel: signedNum(loc.o ?? 0) };
+  }
+
   function toGeoJSON(list, isGone) {
     const compare = document.getElementById('compareToggle').checked;
     return {
@@ -399,7 +408,7 @@
         return {
           type: 'Feature',
           geometry: { type: 'Point', coordinates: [loc.dLon ?? loc.lon, loc.dLat ?? loc.lat] },
-          properties: { k, gone: !!isGone, color, label, ring, ringW, over: loc.isOverCapacity ? loc.overAmount : 0 }
+          properties: { k, gone: !!isGone, color, label, ring, ringW, over: loc.isOverCapacity ? loc.overAmount : 0, ...fixedPair(loc, isGone) }
         };
       })
     };
@@ -783,6 +792,8 @@
     if (compare) html += row('#fff', RING.worse, 'Dark red ring: more guests than previous scrape') +
       row('#fff', RING.better, 'Dark green ring: fewer guests than previous scrape') +
       row('#fff', RING.added, 'Blue ring: new since previous scrape');
+    if (document.getElementById('fixedCheckbox').checked && snapIndex > 0)
+      html += `<div class="row"><span class="dot" style="background:${COLORS.critical}"></span>→<span class="dot" style="background:${COLORS.good}"></span>Came into compliance: guests over then → now (− = under)</div>`;
     if (document.getElementById('showGone').checked && snapIndex > 0) html += row('transparent', COLORS.neutral, 'Hollow: gone since previous scrape');
     document.getElementById('legend').innerHTML = html;
   }
@@ -1002,14 +1013,35 @@
         layout: { 'text-field': ['concat', ['to-string', ['get', 'point_count']], '\n', ['to-string', ['get', 'overCount']], ' over'],
           'text-size': 11, 'text-font': ['Noto Sans Regular'] },
         paint: { 'text-color': '#fff' } });
-      map.addLayer({ id: 'strv-circles', type: 'circle', source: 'strv', filter: ['!', ['has', 'point_count']],
+      const single = ['all', ['!', ['has', 'point_count']], ['!=', ['get', 'fx'], true]];
+      const pair = ['all', ['!', ['has', 'point_count']], ['==', ['get', 'fx'], true]];
+      map.addLayer({ id: 'strv-circles', type: 'circle', source: 'strv', filter: single,
         paint: { 'circle-radius': 12, 'circle-color': ['get', 'color'],
           'circle-stroke-width': ['get', 'ringW'], 'circle-stroke-color': ['get', 'ring'] } });
-      map.addLayer({ id: 'strv-labels', type: 'symbol', source: 'strv', filter: ['!', ['has', 'point_count']],
+      map.addLayer({ id: 'strv-labels', type: 'symbol', source: 'strv', filter: single,
         layout: { 'text-field': ['get', 'label'], 'text-size': 12, 'text-font': ['Noto Sans Regular'] },
         paint: { 'text-color': '#000', 'text-halo-color': '#fff', 'text-halo-width': 0.8 } });
+      // Came-into-compliance pairs: red (before) on the left, arrow, green (now) on the right.
+      const PAIR_DX = 17;
+      map.addLayer({ id: 'fixed-prev', type: 'circle', source: 'strv', filter: pair,
+        paint: { 'circle-radius': 11, 'circle-color': COLORS.critical, 'circle-stroke-width': 2, 'circle-stroke-color': '#fff',
+          'circle-translate': [-PAIR_DX, 0] } });
+      map.addLayer({ id: 'fixed-now', type: 'circle', source: 'strv', filter: pair,
+        paint: { 'circle-radius': 11, 'circle-color': COLORS.good, 'circle-stroke-width': 2, 'circle-stroke-color': '#fff',
+          'circle-translate': [PAIR_DX, 0] } });
+      const pairText = { 'text-size': 12, 'text-font': ['Noto Sans Regular'], 'text-allow-overlap': true, 'text-ignore-placement': true };
+      map.addLayer({ id: 'fixed-prev-label', type: 'symbol', source: 'strv', filter: pair,
+        layout: { ...pairText, 'text-field': ['get', 'prevLabel'] },
+        paint: { 'text-color': '#000', 'text-halo-color': '#fff', 'text-halo-width': 0.8, 'text-translate': [-PAIR_DX, 0] } });
+      map.addLayer({ id: 'fixed-now-label', type: 'symbol', source: 'strv', filter: pair,
+        layout: { ...pairText, 'text-field': ['get', 'nowLabel'] },
+        paint: { 'text-color': '#000', 'text-halo-color': '#fff', 'text-halo-width': 0.8, 'text-translate': [PAIR_DX, 0] } });
+      map.addLayer({ id: 'fixed-arrow', type: 'symbol', source: 'strv', filter: pair,
+        layout: { ...pairText, 'text-field': '→', 'text-size': 15 },
+        paint: { 'text-color': '#1f1f1f', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
 
-      map.on('click', 'strv-circles', e => showPopup(popupHtml(visible[e.features[0].properties.k], false), e.lngLat));
+      ['strv-circles', 'fixed-prev', 'fixed-now'].forEach(id =>
+        map.on('click', id, e => showPopup(popupHtml(visible[e.features[0].properties.k], false), e.lngLat)));
       map.on('click', 'gone-circles', e => showPopup(popupHtml(visibleGone[e.features[0].properties.k], true), e.lngLat));
       map.on('click', 'clusters', e => {
         const src = map.getSource('strv');
@@ -1017,7 +1049,7 @@
           if (!err) map.easeTo({ center: e.features[0].geometry.coordinates, zoom: Math.min(zoom, 18), duration: 700 });
         });
       });
-      ['strv-circles', 'gone-circles', 'clusters'].forEach(id => {
+      ['strv-circles', 'fixed-prev', 'fixed-now', 'gone-circles', 'clusters'].forEach(id => {
         map.on('mouseenter', id, () => map.getCanvas().style.cursor = 'pointer');
         map.on('mouseleave', id, () => map.getCanvas().style.cursor = '');
       });
