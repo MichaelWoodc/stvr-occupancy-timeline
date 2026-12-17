@@ -127,6 +127,9 @@
     .share-card { display: block; width: 100%; margin-top: 6px; padding: 6px 12px; background: #fff; color: #1976d2; border: 1px solid #1976d2;
       border-radius: 4px; font-weight: bold; font-size: 13px; cursor: pointer; }
     .share-card:hover { background: #eef4ff; }
+    /* Stock-ticker style markers: red up = over the limit, green down = within / came down, black = neutral. */
+    .mv { font-size: 15px; margin-right: 5px; }
+    .mv.up { color: #c62828; } .mv.down { color: #0a8a1f; } .mv.flat { color: #1f1f1f; }
     .est-text { color: #7a3d00; font-weight: bold; background: #fff1e6; padding: 4px 6px; border-radius: 4px; margin: 4px 0; display: inline-block; }
     .verified-section { margin-top: 8px; padding-top: 6px; border-top: 1px dashed #ccc; }
     .license-list { max-height: 160px; margin-top: 6px; overflow-y: auto; border: 1px solid #ddd; border-radius: 4px; }
@@ -821,7 +824,7 @@
       row('#fff', RING.better, 'Dark green ring: fewer guests than previous scrape') +
       row('#fff', RING.added, 'Blue ring: new since previous scrape');
     if (document.getElementById('fixedCheckbox').checked && snapIndex > 0)
-      html += `<div class="row"><span class="dot" style="background:${COLORS.critical}"></span>→<span class="dot" style="background:${COLORS.good}"></span>Came into compliance: guests over then → now (− = under)</div>`;
+      html += `<div class="row"><span class="dot" style="background:${COLORS.critical}"></span><b style="font-size:18px;line-height:1">→</b><span class="dot" style="background:${COLORS.good}"></span>Came into compliance: guests over then → now (− = under)</div>`;
     if (document.getElementById('showGone').checked && snapIndex > 0) html += row('transparent', COLORS.neutral, 'Hollow: gone since previous scrape');
     document.getElementById('legend').innerHTML = html;
   }
@@ -858,16 +861,20 @@
     return reasons.join('; ') + (loc.po ? '; limit adds up only the permits with a known capacity' : '; 2 per listing bedroom, minimum 4');
   }
 
+  const MV = { up: '<span class="mv up" aria-hidden="true">▲</span>', down: '<span class="mv down" aria-hidden="true">▼</span>',
+    flat: '<span class="mv flat" aria-hidden="true">▬</span>', flatUp: '<span class="mv flat" aria-hidden="true">▲</span>' };
+
   function popupHtml(loc, isGone) {
     const over = loc.o ?? 0, high = loc.k === 'h', guestsWord = `guest${over === 1 ? '' : 's'}`;
     const status = isGone
       ? `<div class="muted">Not found in the ${esc(snapDate(SNAPS[snapIndex]))} scrape; shown from ${esc(snapDate(SNAPS[snapIndex - 1]))}.</div>`
-      : loc.mo ? `<div class="ok-text">✓ Confirmed compliant</div><div class="muted">${esc(loc.mo)}</div>`
+      : loc.mo ? `<div class="ok-text">${MV.down}Confirmed compliant</div><div class="muted">${esc(loc.mo)}</div>`
       : loc.dc ? `<div class="combo-text">Detected combo: not all of its permits are in the listing description. Adding the permit${loc.permits.filter(p => p.inferred).length > 1 ? 's' : ''} marked below covers the ${fmt(loc.g)} guests advertised.</div>`
-      : over <= 0 ? `<div class="ok-text">✓ Within the ${high ? '' : 'estimated '}limit</div>`
-      : over < minOver() ? `<div class="ok-text">✓ ${fmt(over)} over, below the ${minOver()}-guest threshold (not counted)</div>`
-      : high ? `<div class="warning-text">⚠️ High-confidence violation: ${fmt(over)} ${guestsWord} over what its permits allow</div>`
-      : `<div class="est-text">Estimated or probable violation: ${fmt(over)} ${guestsWord} over an estimated limit${includeEst() ? '' : ' (not counted unless estimated violations are included)'}</div>`;
+      : over < 0 ? `<div class="ok-text">${MV.down}Within the ${high ? '' : 'estimated '}limit (${fmt(-over)} under)</div>`
+      : over === 0 ? `<div class="ok-text">${MV.flat}At the ${high ? '' : 'estimated '}limit</div>`
+      : over < minOver() ? `<div class="ok-text">${MV.flatUp}${fmt(over)} over, below the ${minOver()}-guest threshold (not counted)</div>`
+      : high ? `<div class="warning-text">${MV.up}High-confidence violation: ${fmt(over)} ${guestsWord} over what its permits allow</div>`
+      : `<div class="est-text">${MV.up}Estimated or probable violation: ${fmt(over)} ${guestsWord} over an estimated limit${includeEst() ? '' : ' (not counted unless estimated violations are included)'}</div>`;
     const permits = loc.permits.length ? `
       <div class="verified-section"><strong>${loc.permits.some(p => p.inferred) ? `Permits (${loc.permits.filter(p => !p.inferred).length} quoted in listing, ${loc.permits.filter(p => p.inferred).length} added for the detected combo)` : `Permits found in listing (${loc.permits.length})`}:</strong>
         <div class="license-list">${loc.permits.map((p, i) => `
@@ -898,7 +905,7 @@
       <strong>${high ? 'Legal limit' : loc.dc ? 'Limit with detected combo' : 'Estimated limit'}:</strong> ${fmt(loc.a)} <span class="muted">(${esc(limitNote)})</span><br/>
       ${status}
       ${!isGone && cameIntoCompliance(loc) ? (() => { const pr = history.get(loc.id)[snapIndex - 1];
-        return `<div class="ok-text">↓ Came into compliance: was ${fmt(pr.o)} over (${fmt(pr.g)} guests, limit ${fmt(pr.a)}) at the ${esc(snapDate(SNAPS[snapIndex - 1]))} scrape</div>`; })() : ''}
+        return `<div class="ok-text">${MV.down}Came into compliance: was ${fmt(pr.o)} over (${fmt(pr.g)} guests, limit ${fmt(pr.a)}) at the ${esc(snapDate(SNAPS[snapIndex - 1]))} scrape</div>`; })() : ''}
       ${loc.nd ? `<div class="muted">Map point is ${fmt(loc.nd)} m outside Chatham County; assigned to the nearest jurisdiction.</div>` : ''}
       ${occupancyChart(loc)}
       <div class="history"><strong>Across scrapes:</strong>
@@ -1060,7 +1067,7 @@
         layout: { 'text-field': ['get', 'label'], 'text-size': 12, 'text-font': ['Noto Sans Regular'] },
         paint: { 'text-color': '#000', 'text-halo-color': '#fff', 'text-halo-width': 0.8 } });
       // Came-into-compliance pairs: red (before) on the left, arrow, green (now) on the right.
-      const PAIR_DX = 17;
+      const PAIR_DX = 25;
       map.addLayer({ id: 'fixed-prev', type: 'circle', source: 'strv', filter: pair,
         paint: { 'circle-radius': 11, 'circle-color': COLORS.critical, 'circle-stroke-width': 2, 'circle-stroke-color': '#fff',
           'circle-translate': [-PAIR_DX, 0] } });
@@ -1075,8 +1082,8 @@
         layout: { ...pairText, 'text-field': ['get', 'nowLabel'] },
         paint: { 'text-color': '#000', 'text-halo-color': '#fff', 'text-halo-width': 0.8, 'text-translate': [PAIR_DX, 0] } });
       map.addLayer({ id: 'fixed-arrow', type: 'symbol', source: 'strv', filter: pair,
-        layout: { ...pairText, 'text-field': '→', 'text-size': 15 },
-        paint: { 'text-color': '#1f1f1f', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
+        layout: { ...pairText, 'text-field': '→', 'text-size': 30 },
+        paint: { 'text-color': '#000', 'text-halo-color': '#fff', 'text-halo-width': 3 } });
 
       ['strv-circles', 'fixed-prev', 'fixed-now'].forEach(id =>
         map.on('click', id, e => showPopup(popupHtml(visible[e.features[0].properties.k], false), e.lngLat)));
