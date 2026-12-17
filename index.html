@@ -892,7 +892,6 @@
       <strong>Host:</strong> ${esc(loc.h || 'N/A')}<br/>
       ${loc.c && COMPANY_BY_ID.get(loc.c)?.aka.length ? `<strong>Company:</strong> ${esc(companyName(loc.c))} <span class="muted">(grouped with ${esc(COMPANY_BY_ID.get(loc.c).aka.slice(0, 3).join(', '))}${COMPANY_BY_ID.get(loc.c).aka.length > 3 ? '…' : ''})</span><br/>` : ''}
       ${(loc.ca || []).length ? `<strong>Permit rental agent:</strong> ${esc(loc.ca.map(companyName).join(', '))}<br/>` : ''}
-      ${loc.w ? `<strong>Host's work:</strong> ${esc(loc.w)}<br/>` : ''}
       <strong>Municipality:</strong> ${esc(loc.m)}<hr/>
       <strong>Advertised guests:</strong> ${fmt(loc.g)}<br/>
       <strong>Bedrooms:</strong> ${fmt(loc.b)}<br/>
