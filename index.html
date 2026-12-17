@@ -78,7 +78,17 @@
     #shareBtn { background: #1976d2; color: #fff; border: none; border-radius: 4px; padding: 6px 12px; font-size: 13px; font-weight: bold; cursor: pointer; }
     #shareBtn:hover { background: #0d47a1; }
     #shareMsg { font-size: 12px; color: #cfe3ff; }
-    @media (max-width: 600px) { #shareBtn { padding: 5px 8px; font-size: 12px; } h1 { text-align: left; font-size: 15px; padding-right: 128px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }
+    #aboutBtn { background: #333; color: #fff; border: 1px solid #555; border-radius: 4px; padding: 6px 10px; font-size: 13px; cursor: pointer; }
+    #aboutBtn:hover { background: #444; }
+    .notice-overlay { display: none; position: fixed; inset: 0; z-index: 2000; background: rgba(0,0,0,0.7); align-items: center; justify-content: center; padding: 16px; }
+    .notice-overlay.active { display: flex; }
+    .notice-card { background: #fff; color: var(--ink); max-width: 620px; max-height: 90vh; overflow-y: auto; border-radius: 10px; padding: 20px 24px; font-size: 14px; line-height: 1.5; box-shadow: 0 8px 40px rgba(0,0,0,0.5); }
+    .notice-card h2 { font-size: 18px; margin: 0 0 10px; }
+    .notice-card ul { padding-left: 20px; margin: 8px 0; }
+    .notice-card li { margin-bottom: 6px; }
+    #noticeOk { margin-top: 8px; padding: 9px 18px; background: #1976d2; color: #fff; border: none; border-radius: 4px; font-size: 14px; font-weight: bold; cursor: pointer; }
+    #noticeOk:hover { background: #0d47a1; }
+    @media (max-width: 600px) { #shareBtn, #aboutBtn { padding: 5px 8px; font-size: 12px; } h1 { text-align: left; font-size: 15px; padding-right: 210px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }
 
     /* ---------- timeline bar ---------- */
     #timeline {
@@ -140,7 +150,24 @@
 </head>
 <body>
   <h1>Chatham County STVR Occupancy Timeline</h1>
-  <div id="shareWrap"><span id="shareMsg" role="status" aria-live="polite"></span><button id="shareBtn" type="button" title="Copy a link to this exact view">Share this page</button></div>
+  <div id="shareWrap"><span id="shareMsg" role="status" aria-live="polite"></span><button id="aboutBtn" type="button">About the data</button><button id="shareBtn" type="button" title="Copy a link to this exact view">Share this page</button></div>
+
+  <!-- Shown first on every visit (once per browser session) -->
+  <div id="notice" class="notice-overlay" role="dialog" aria-modal="true" aria-labelledby="noticeTitle">
+    <div class="notice-card">
+      <h2 id="noticeTitle">Read this first: these are screening flags, not findings</h2>
+      <p>This map compares the guests each Airbnb listing advertises with an occupancy limit worked out from the listing text and the City of Savannah's permit list. A flagged listing is not proof of a violation. The flags are wrong in some cases:</p>
+      <ul>
+        <li><b>Combo listings.</b> One listing can combine several permitted units, and its limit is their total. If the listing leaves out some permit numbers, or they were not detected, the limit shown is too low.</li>
+        <li><b>Omitted or unlisted permit numbers.</b> Many listings quote no permit, or a number that is not on the current city list. Their limits are estimated from bedrooms.</li>
+        <li><b>Rules changed over time.</b> Occupancy rules have changed. Some older permits were grandfathered and allow more guests per bedroom than today's rule.</li>
+        <li><b>Outside the City of Savannah</b> there is no occupancy list, so limits are estimates from bedroom counts.</li>
+        <li><b>Locations</b> are Airbnb's approximate map points, not confirmed addresses.</li>
+      </ul>
+      <p>By default only <b>high-confidence</b> violations are counted. These are listings where every permit quoted is on the city list, and the advertised guests exceed the guests those permits allow, added up. Even these can be wrong for the reasons above. Estimated violations can be turned on in the Filters panel.</p>
+      <button id="noticeOk" type="button">I understand</button>
+    </div>
+  </div>
   <div id="map"></div>
   <div id="loading">Loading scrapes…</div>
 
@@ -999,6 +1026,16 @@
     selectedCompanies.clear(); renderCompanyChecks(); onCompanyChange();
   });
   document.getElementById('shareBtn').addEventListener('click', shareLink);
+  // Data caveats: shown first on each visit (once per browser session, so a refresh keeps your place), and
+  // again from "About the data".
+  const notice = document.getElementById('notice');
+  const openNotice = () => { notice.classList.add('active'); document.getElementById('noticeOk').focus(); };
+  const closeNotice = () => { notice.classList.remove('active'); try { sessionStorage.setItem('stvrNoticeSeen', '1'); } catch (e) {} };
+  document.getElementById('noticeOk').addEventListener('click', closeNotice);
+  document.getElementById('aboutBtn').addEventListener('click', openNotice);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && notice.classList.contains('active')) closeNotice(); });
+  let seen = false; try { seen = sessionStorage.getItem('stvrNoticeSeen') === '1'; } catch (e) {}
+  if (!seen) openNotice();
   document.getElementById('companyOnly').addEventListener('change', onCompanyChange);
   document.getElementById('companyAgent').addEventListener('change', onCompanyChange);
   document.getElementById('overLimitSlider').addEventListener('input', e => {

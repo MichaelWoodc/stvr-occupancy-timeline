@@ -6,6 +6,8 @@ It is built on the original July 2026 compliance map (`MichaelWoodc/stvr_map`, c
 
 ## What it shows
 
+- **Data caveats.** A notice opens first on each visit (once per browser session) explaining why flags can be wrong: combo listings, omitted or unlisted permit numbers, rules that changed over time, including grandfathered permits, and estimated limits outside the city. **About the data** (top right) opens it again.
+
 - **The map.** Each dot is a listing. Red is a high-confidence violation, with the number of guests over shown on it; green is within the limit. A listing over an *estimated* limit is light gray, or orange with its number when estimated violations are included (see below). Clusters show how many listings they hold and how many of those are over.
 - **Timeline (bottom).** The slider shows each scrape's dates and opens on the earliest. Drag it, click a date, or press ▶ to step through them. Two options apply from the second scrape on:
   - *Ring listings that changed since previous scrape:* a dark red ring means the listing now advertises more guests, dark green means fewer, and blue means it is new. The fill keeps showing red (with the number over) or green.
@@ -19,7 +21,7 @@ It is built on the original July 2026 compliance map (`MichaelWoodc/stvr_map`, c
 - **Popups.** Click a dot to see the listing's advertised guests, bedrooms, legal limit and how the limit was set; a line plot of advertised guests and bedrooms by scrape date around a dashed horizontal line at the legal limit (the area above it is shaded); a table of the listing across all scrapes; and any permits quoted in the listing.
 - **Violation confidence.** By default only high-confidence violations are counted and shown in red. Check *Include estimated or probable violations* to count the rest too. Every count on the page (timeline, company panel, clusters) follows this setting.
 - **Filters (left).** These carry over from the original map: violations only, permit found in the listing, text search, municipalities (Savannah included), minimum guests over, minimum permit count, permit type and rental type.
-- **Sharing.** Every setting (scrape, ring and gone options, filters, checked companies, map position and zoom) is kept in the page address as you change it. **Share this page** (top right) copies that address, so whoever opens it sees the same view.
+- **Sharing.** Every setting (scrape, ring and gone options, filters, checked companies, map position and zoom) is kept in the page address as you change it. **Share this page** (top right) copies that address, so whoever opens it sees the same view, and refreshing the page keeps your place.
 
 ## Occupancy rules used
 
@@ -50,7 +52,7 @@ Some Savannah listings combine several units and quote a permit for each ("combo
 
 | Snapshot | Source | Listings | Over the limit (all) | High confidence |
 |---|---|---|---|---|
-| Jul 18–24, 2026 | Original map data (`sources/2026-07_stvr_map_f7ecfbf0_locations.js`); assembled in `stvr_map` between these dates, exact scrape day not recorded | 4,038 | 623 | 135 |
+| Jul 18–24, 2026 | Original map data (`sources/2026-07_stvr_map_f7ecfbf0_locations.js`); assembled in `stvr_map` between these dates, exact scrape day not recorded | 4,038 | 621 | 133 |
 | Dec 5–9, 2026 | Listing-by-listing capture | 4,347 | 618 | 134 |
 
 The December listing count includes 5 listings whose map point is less than 628 m outside the county line. Airbnb shows only an approximate location, so these are assigned to the nearest jurisdiction and say so in their popup. Points farther outside are dropped. Vernonburg is excluded, as in the original map.
